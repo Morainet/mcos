@@ -68,6 +68,7 @@ internal fun TaskConversation(
     canRestoreRequest: Boolean,
     onRestoreRequest: (Long) -> Unit,
     imageStore: ChatImageStore,
+    onOpenImages: (List<String>, Int) -> Unit,
     modifier: Modifier,
 ) {
     val latest = messages.last()
@@ -108,7 +109,9 @@ internal fun TaskConversation(
                         if (index == 0 && canRestoreRequest && message.retryOfUserMessageId != null) {
                             { onRestoreRequest(message.id) }
                         } else null
-                    TaskMessage(message, previous?.role != ChatRole.AGENT, editRetry, imageStore)
+                    TaskMessage(
+                        message, previous?.role != ChatRole.AGENT, editRetry, imageStore, onOpenImages,
+                    )
                 }
             }
         }
@@ -146,6 +149,7 @@ private fun TaskMessage(
     showAgentLabel: Boolean,
     onEditRetry: (() -> Unit)?,
     imageStore: ChatImageStore,
+    onOpenImages: (List<String>, Int) -> Unit,
 ) {
     when (message.role) {
         ChatRole.USER -> Box(
@@ -172,7 +176,11 @@ private fun TaskMessage(
                             else Modifier.size(136.dp, 108.dp)
                             message.imageIds.forEachIndexed { index, id ->
                                 key(id) {
-                                    ChatImagePreview(id, imageStore, size, label = "Attached image ${index + 1}")
+                                    ChatImagePreview(
+                                        id, imageStore, size,
+                                        label = "Attached image ${index + 1}",
+                                        onOpen = { onOpenImages(message.imageIds, index) },
+                                    )
                                 }
                             }
                         }

@@ -2,15 +2,12 @@ package com.morainet.mcos.android.demo.chat
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -49,19 +46,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -78,8 +70,6 @@ import com.morainet.mcos.android.demo.shell.MAX_CHAT_IMAGES_PER_MESSAGE
 import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.ui.NavigationButton
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AgentPage(
@@ -87,6 +77,7 @@ internal fun AgentPage(
     ui: McosUiState,
     canSwitch: Boolean,
     imageStore: ChatImageStore,
+    onOpenImages: (List<String>, Int) -> Unit,
     onOpenMenu: () -> Unit,
     onConnectModel: () -> Unit,
 ) {
@@ -106,6 +97,10 @@ internal fun AgentPage(
         if (taskId != null) vm.prepareChatImages(taskId, uris, imageStore::import)
     }
     val focus = LocalFocusManager.current
+    val openImagePreview: (List<String>, Int) -> Unit = { ids, index ->
+        focus.clearFocus()
+        onOpenImages(ids, index)
+    }
     val submit: () -> Unit = {
         if (canRun) {
             focus.clearFocus()
@@ -153,6 +148,7 @@ internal fun AgentPage(
                         canRestoreRequest = canStart && ui.nlText.isEmpty() && ui.draftImageIds.isEmpty(),
                         onRestoreRequest = vm::restoreRequestForEditing,
                         imageStore = imageStore,
+                        onOpenImages = openImagePreview,
                         modifier = feed,
                     )
                 }
@@ -172,7 +168,13 @@ internal fun AgentPage(
                 running = ui.agentWorking,
                 maxLines = if (compact) 2 else 5,
                 attachment = {
-                    DraftImageStrip(ui.draftImageIds, imageStore, canSwitch, vm::removeChatImage)
+                    DraftImageStrip(
+                        imageIds = ui.draftImageIds,
+                        imageStore = imageStore,
+                        enabled = canSwitch,
+                        onRemove = vm::removeChatImage,
+                        onOpen = { openImagePreview(ui.draftImageIds, it) },
+                    )
                     val status = if (ui.preparingImage) "Preparing images…" else ui.imageError
                     if (status != null) {
                         Text(
@@ -231,6 +233,7 @@ private fun DraftImageStrip(
     imageStore: ChatImageStore,
     enabled: Boolean,
     onRemove: (String) -> Unit,
+    onOpen: (Int) -> Unit,
 ) {
     if (imageIds.isEmpty()) return
     Row(
@@ -242,7 +245,11 @@ private fun DraftImageStrip(
         imageIds.forEachIndexed { index, id ->
             key(id) {
                 Box(Modifier.size(84.dp)) {
-                    ChatImagePreview(id, imageStore, Modifier.fillMaxSize(), label = "Attached image ${index + 1}")
+                    ChatImagePreview(
+                        id, imageStore, Modifier.fillMaxSize(),
+                        label = "Attached image ${index + 1}",
+                        onOpen = { onOpen(index) },
+                    )
                     FilledTonalIconButton(
                         onClick = { onRemove(id) },
                         enabled = enabled,
@@ -256,44 +263,6 @@ private fun DraftImageStrip(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun ChatImagePreview(imageId: String, imageStore: ChatImageStore, modifier: Modifier, label: String) {
-    var bitmap by remember(imageId, imageStore) { mutableStateOf<Bitmap?>(null) }
-    var loaded by remember(imageId, imageStore) { mutableStateOf(false) }
-    LaunchedEffect(imageId, imageStore) {
-        bitmap = withContext(Dispatchers.IO) {
-            imageStore.read(imageId)?.let { bytes ->
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
-            }
-        }
-        loaded = true
-    }
-    val preview = bitmap
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(McosRadius.md),
-        color = if (preview == null) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
-    ) {
-        if (preview == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    if (loaded) "Image unavailable" else "Loading image…",
-                    modifier = Modifier.padding(McosSpace.xs),
-                    style = MaterialTheme.typography.labelMedium,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        } else {
-            Image(
-                bitmap = preview.asImageBitmap(),
-                contentDescription = label,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit,
-            )
         }
     }
 }

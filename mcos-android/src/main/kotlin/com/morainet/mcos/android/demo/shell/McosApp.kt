@@ -29,14 +29,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,6 +50,7 @@ import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.McosTheme
 import com.morainet.mcos.android.demo.McosWarningColor
 import com.morainet.mcos.android.demo.chat.AgentPage
+import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
 import com.morainet.mcos.android.demo.chat.TaskLibraryPage
 import com.morainet.mcos.android.demo.chat.TaskMenu
@@ -69,7 +74,12 @@ import com.morainet.mcos.marketplace.PackageMetadata
 /** Routes the Agent workspace and capability settings, and hosts Runtime approval dialogs. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> Unit) {
+internal fun MCOSApp(
+    deps: AppDeps,
+    darkTheme: Boolean,
+    onGalleryVisibilityChanged: (Boolean) -> Unit,
+    onChangeDarkTheme: (Boolean) -> Unit,
+) {
     val vm: McosViewModel = viewModel()
     val context = LocalContext.current.applicationContext
     val imageStore = remember(context) { ChatImageStore(context) }
@@ -114,14 +124,26 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
     LaunchedEffect(promptLauncher) { deps.permissionBridge.attach { promptLauncher.launch(it) } }
 
     var page by rememberSaveable { mutableStateOf(ShellPage.AGENT) }
+    var previewImageIds by rememberSaveable(ui.activeTaskId) { mutableStateOf(arrayListOf<String>()) }
+    var previewStart by rememberSaveable(ui.activeTaskId) { mutableIntStateOf(0) }
+    val galleryVisible = page == ShellPage.AGENT && previewImageIds.isNotEmpty()
+    val closeGallery = { previewImageIds = arrayListOf() }
     val goBack = { page = page.parent() }
-    BackHandler(page != ShellPage.AGENT, onBack = goBack)
+    BackHandler(page != ShellPage.AGENT || galleryVisible) {
+        if (galleryVisible) closeGallery() else goBack()
+    }
+    SideEffect { onGalleryVisibilityChanged(galleryVisible) }
     val canSwitch = ui.tasksReady && !ui.isExecuting && !ui.preparingImage &&
         ui.pendingAgentPlan == null && ui.pendingConfirmation == null
 
     McosTheme(dark = darkTheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Crossfade(targetState = page, label = "shell-page") { current ->
+            val pageModifier = if (galleryVisible) {
+                Modifier.clearAndSetSemantics { invisibleToUser() }
+            } else {
+                Modifier
+            }
+            Crossfade(targetState = page, modifier = pageModifier, label = "shell-page") { current ->
                 val palette = MaterialTheme.colorScheme
                 val background = if (current == ShellPage.AGENT) palette.background else palette.surfaceContainer
                 Column(
@@ -143,6 +165,10 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
                             ui = ui,
                             canSwitch = canSwitch,
                             imageStore = imageStore,
+                            onOpenImages = { ids, index ->
+                                previewStart = index
+                                previewImageIds = ArrayList(ids)
+                            },
                             onOpenMenu = { page = ShellPage.MENU },
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
                         )
@@ -226,6 +252,9 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
                         ShellPage.SETTINGS, ShellPage.MODEL_SETUP -> SettingsPage(vm = vm, ui = ui)
                     }
                 }
+            }
+            if (galleryVisible) {
+                ChatImageGallery(previewImageIds, previewStart, imageStore, onClose = closeGallery)
             }
         }
 

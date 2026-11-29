@@ -6,7 +6,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,15 +36,23 @@ class MainActivity : ComponentActivity() {
         var darkTheme by mutableStateOf(preferences.getBoolean(DARK_THEME_KEY, false))
         if (darkTheme) window.setBackgroundDrawableResource(R.color.mcos_window_bg_dark)
         val bars = WindowCompat.getInsetsController(window, window.decorView)
+        var galleryVisible = false
         val updateSystemBars = {
-            bars.isAppearanceLightStatusBars = !darkTheme
-            bars.isAppearanceLightNavigationBars = !darkTheme
+            val useLightBars = !darkTheme && !galleryVisible
+            bars.isAppearanceLightStatusBars = useLightBars
+            bars.isAppearanceLightNavigationBars = useLightBars
         }
         // SplashScreen restores the window theme's system-bar appearance when it removes its view.
         splashScreen.setOnExitAnimationListener { splash -> splash.animateToWorkspace(updateSystemBars) }
         setContent {
-            SideEffect(updateSystemBars)
-            MCOSApp((application as McosApplication).deps, darkTheme = darkTheme) { dark ->
+            MCOSApp(
+                (application as McosApplication).deps,
+                darkTheme = darkTheme,
+                onGalleryVisibilityChanged = { visible ->
+                    galleryVisible = visible
+                    updateSystemBars()
+                },
+            ) { dark ->
                 preferences.edit().putBoolean(DARK_THEME_KEY, dark).apply()
                 window.setBackgroundDrawableResource(
                     if (dark) R.color.mcos_window_bg_dark else R.color.mcos_window_bg
