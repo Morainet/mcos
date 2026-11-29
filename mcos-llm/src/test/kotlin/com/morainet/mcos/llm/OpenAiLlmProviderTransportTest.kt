@@ -58,7 +58,7 @@ class OpenAiLlmProviderTransportTest {
     }
 
     @Test
-    fun `image chat streams with a JPEG in the current user message and no tools`() = runBlocking {
+    fun `image chat streams ordered JPEGs in the current user message and no tools`() = runBlocking {
         var request: String? = null
         val transport = object : StreamingLlmHttpTransport {
             override suspend fun postJson(
@@ -77,8 +77,8 @@ class OpenAiLlmProviderTransportTest {
         }
         val deltas = mutableListOf<String>()
         val reply = OpenAiLlmProvider(config, transport).streamImageChat(
-            "What color is this?",
-            byteArrayOf(1, 2, 3),
+            "Compare these images.",
+            listOf(byteArrayOf(1, 2, 3), byteArrayOf(4, 5, 6)),
             history = listOf(ChatMessage("user", "Earlier question"), ChatMessage("assistant", "Earlier answer")),
         ) { deltas += it }
 
@@ -93,10 +93,27 @@ class OpenAiLlmProviderTransportTest {
         val user = messages.last().jsonObject
         assertEquals("user", user.getValue("role").jsonPrimitive.content)
         val parts = user.getValue("content").jsonArray.map { it.jsonObject }
-        assertEquals("What color is this?", parts[0].getValue("text").jsonPrimitive.content)
-        assertEquals("image_url", parts[1].getValue("type").jsonPrimitive.content)
-        assertEquals("data:image/jpeg;base64,AQID", parts[1].getValue("image_url").jsonObject.getValue("url")
-            .jsonPrimitive.content)
+        assertEquals("Compare these images.", parts[0].getValue("text").jsonPrimitive.content)
+        assertEquals(listOf("text", "image_url", "image_url"), parts.map { it.getValue("type").jsonPrimitive.content })
+        val urls = parts.drop(1).map { it.getValue("image_url").jsonObject.getValue("url").jsonPrimitive.content }
+        assertEquals(listOf("data:image/jpeg;base64,AQID", "data:image/jpeg;base64,BAUG"), urls)
+    }
+
+    @Test
+    fun `image chat keeps the single JPEG overload on a non-streaming transport`() = runBlocking {
+        val response = HttpTransportResponse(200, """{"choices":[{"message":{"content":"A circle"}}]}""")
+        val transport = StubTransport(listOf(response))
+        val result = OpenAiLlmProvider(config, transport).streamImageChat("What is this?", byteArrayOf(1, 2, 3)) {
+            error("The transport does not stream")
+        }
+
+        assertEquals(LlmResponse.Ok("A circle"), result)
+        val body = Json.parseToJsonElement(checkNotNull(transport.lastBody)).jsonObject
+        assertFalse(body.containsKey("stream"))
+        assertFalse(body.containsKey("tools"))
+        val parts = body.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonArray
+        val image = parts[1].jsonObject.getValue("image_url").jsonObject.getValue("url").jsonPrimitive.content
+        assertEquals("data:image/jpeg;base64,AQID", image)
     }
 
     @Test
@@ -205,13 +222,19 @@ class OpenAiLlmProviderTransportTest {
     private class StubTransport(
         private val responses: List<HttpTransportResponse>,
     ) : LlmHttpTransport {
+        var lastBody: String? = null
+            private set
+
         override suspend fun postJson(
             url: String,
             apiKey: String,
             body: String,
             connectTimeoutMs: Long,
             requestTimeoutMs: Long,
-        ): HttpTransportResponse = responses.first()
+        ): HttpTransportResponse {
+            lastBody = body
+            return responses.first()
+        }
     }
 
     private class ThrowingTransport(

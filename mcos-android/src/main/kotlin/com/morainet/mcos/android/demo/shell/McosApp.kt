@@ -6,8 +6,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,12 +17,12 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +59,11 @@ import com.morainet.mcos.android.demo.skills.SkillsPage
 import com.morainet.mcos.android.demo.tools.DslInputCard
 import com.morainet.mcos.android.demo.tools.OutputLog
 import com.morainet.mcos.android.demo.tools.StatusBar
+import com.morainet.mcos.android.demo.ui.NavigationButton
 import com.morainet.mcos.android.demo.ui.PageHeader
+import com.morainet.mcos.android.demo.ui.SettingsDivider
+import com.morainet.mcos.android.demo.ui.SettingsGroup
+import com.morainet.mcos.android.demo.ui.SettingsNavigationRow
 import com.morainet.mcos.marketplace.PackageMetadata
 
 /** Routes the Agent workspace and capability settings, and hosts Runtime approval dialogs. */
@@ -118,9 +122,12 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
     McosTheme(dark = darkTheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Crossfade(targetState = page, label = "shell-page") { current ->
+                val palette = MaterialTheme.colorScheme
+                val background = if (current == ShellPage.AGENT) palette.background else palette.surfaceContainer
                 Column(
                     Modifier
                         .fillMaxSize()
+                        .background(background)
                         .safeDrawingPadding()
                         .padding(
                             horizontal = if (current == ShellPage.AGENT) McosSpace.xl else McosSpace.lg,
@@ -128,9 +135,7 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
                         )
                 ) {
                     if (current != ShellPage.AGENT && current != ShellPage.HISTORY) {
-                        IconButton(onClick = goBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
+                        NavigationButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Back", goBack)
                     }
                     when (current) {
                         ShellPage.AGENT -> AgentPage(
@@ -175,23 +180,27 @@ fun MCOSApp(deps: AppDeps, darkTheme: Boolean, onChangeDarkTheme: (Boolean) -> U
                         ShellPage.MCP -> McpPage(vm = vm, ui = ui)
                         ShellPage.TOOLS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                             PageHeader(
-                                icon = Icons.Default.Extension,
-                                tint = McosWarningColor,
                                 title = "Capabilities",
                                 description = "Manage tools, skills and device permissions.",
                             )
-                            Row {
-                                TextButton(onClick = { page = ShellPage.SKILLS }) { Text("Skills") }
-                                TextButton(onClick = { page = ShellPage.MCP }) { Text("MCP servers") }
+                            SettingsGroup {
+                                SettingsNavigationRow("Skills", Icons.Default.Extension, { page = ShellPage.SKILLS })
+                                SettingsDivider()
+                                SettingsNavigationRow("MCP servers", Icons.Default.Hub, { page = ShellPage.MCP })
+                                SettingsDivider()
+                                SettingsNavigationRow("Media and notification permissions", Icons.Default.Notifications, {
+                                    val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        arrayOf(
+                                            Manifest.permission.POST_NOTIFICATIONS,
+                                            Manifest.permission.READ_MEDIA_IMAGES,
+                                        )
+                                    } else {
+                                        arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                                    }
+                                    permissionLauncher.launch(needed)
+                                })
                             }
-                            TextButton(onClick = {
-                                val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    arrayOf(Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.READ_MEDIA_IMAGES)
-                                } else {
-                                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }
-                                permissionLauncher.launch(needed)
-                            }) { Text("Manage media and notification permissions") }
+                            Spacer(Modifier.height(McosSpace.xl))
                             MarketplaceCard(
                                 vm = marketVm,
                                 ui = marketUi,

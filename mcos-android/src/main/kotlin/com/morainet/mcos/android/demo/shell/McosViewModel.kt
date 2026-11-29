@@ -146,7 +146,7 @@ data class McosUiState(
     val taskSearchMatches: List<TaskHistoryEntry>? = null,
     val taskHistoryError: String? = null,
     val taskResumeAtMs: Long? = null,
-    val draftImageId: String? = null,
+    val draftImageIds: List<String> = emptyList(),
     val preparingImage: Boolean = false,
     val imageError: String? = null,
 ) {
@@ -181,7 +181,7 @@ data class ChatMessage(
     val text: String,
     val useAsContext: Boolean = role == ChatRole.USER,
     val retryOfUserMessageId: Long? = null,
-    val imageId: String? = null,
+    val imageIds: List<String> = emptyList(),
 )
 
 data class TaskHistoryEntry(val id: String, val title: String, val subtitle: String)
@@ -429,9 +429,9 @@ class McosViewModel : ViewModel() {
         text: String,
         useAsContext: Boolean = role == ChatRole.USER,
         retryOfUserMessageId: Long? = null,
-        imageId: String? = null,
+        imageIds: List<String> = emptyList(),
     ): Long {
-        val message = ChatMessage(nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageId)
+        val message = ChatMessage(nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageIds)
         _uiState.update { st ->
             st.copy(transcript = (st.transcript + message).takeLast(MAX_LOG_LINES))
         }
@@ -519,7 +519,7 @@ class McosViewModel : ViewModel() {
         val current = previous.copy(
             title = title, draft = state.nlText, messages = state.transcript, outcome = state.lastAgentOutcome,
             resumeAtMs = state.taskResumeAtMs, unfinished = state.agentWorking || state.pendingAgentPlan != null,
-            draftImageId = state.draftImageId,
+            draftImageIds = state.draftImageIds,
         )
         if (current == previous) return
         taskWorkspace = taskWorkspace.withTask(current)
@@ -532,7 +532,7 @@ class McosViewModel : ViewModel() {
                 task.id,
                 task.title.ifBlank {
                     task.draft.trim().lineSequence().first().take(TASK_TITLE_LIMIT)
-                        .ifBlank { if (task.draftImageId != null) "Image draft" else "Untitled task" }
+                        .ifBlank { if (task.draftImageIds.isNotEmpty()) "Image draft" else "Untitled task" }
                 },
                 when {
                     task.resumeAtMs != null -> "Waiting to resume"
@@ -548,7 +548,7 @@ class McosViewModel : ViewModel() {
                 tasksReady = true,
                 activeTaskId = activeTask.id,
                 nlText = activeTask.draft,
-                draftImageId = activeTask.draftImageId,
+                draftImageIds = activeTask.draftImageIds,
                 imageError = null,
                 transcript = activeTask.messages,
                 lastAgentOutcome = activeTask.outcome,
@@ -607,34 +607,53 @@ class McosViewModel : ViewModel() {
         rememberActiveTask()
     }
 
-    internal fun prepareChatImage(taskId: String, importImage: suspend () -> String) {
+    internal fun <T> prepareChatImages(taskId: String, sources: List<T>, importImage: suspend (T) -> String) {
         val state = _uiState.value
         if (!taskCanSwitch() || state.activeTaskId != taskId || state.taskResumeAtMs != null) return
+        val selected = sources.distinct()
+        if (selected.isEmpty()) return
+        val remaining = MAX_CHAT_IMAGES_PER_MESSAGE - state.draftImageIds.size
+        val batch = selected.take(remaining)
+        val limitMessage = "You can attach up to $MAX_CHAT_IMAGES_PER_MESSAGE images per message."
+        if (batch.isEmpty()) {
+            _uiState.update { it.copy(imageError = limitMessage) }
+            return
+        }
         _uiState.update { it.copy(preparingImage = true, imageError = null) }
         viewModelScope.launch {
             try {
-                val imageId = importImage()
-                _uiState.update { it.copy(draftImageId = imageId) }
+                val imported = batch.mapNotNull { source ->
+                    try {
+                        importImage(source)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                val issue = listOfNotNull(
+                    "Some images couldn’t be opened. Try selecting them again.".takeIf { imported.size < batch.size },
+                    limitMessage.takeIf { selected.size > batch.size },
+                ).joinToString(" ").ifBlank { null }
+                _uiState.update { it.copy(draftImageIds = it.draftImageIds + imported, imageError = issue) }
                 rememberActiveTask()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                _uiState.update { it.copy(imageError = "Couldn’t open this image. Try another one.") }
             } finally {
                 _uiState.update { it.copy(preparingImage = false) }
             }
         }
     }
 
-    fun removeChatImage() {
+    fun removeChatImage(imageId: String) {
         if (!taskCanSwitch()) return
-        _uiState.update { it.copy(draftImageId = null, imageError = null) }
+        _uiState.update { it.copy(draftImageIds = it.draftImageIds - imageId, imageError = null) }
         rememberActiveTask()
     }
 
     fun restoreRequestForEditing(interruptionId: Long) {
         val state = _uiState.value
-        if (!taskCanSwitch() || state.taskResumeAtMs != null || state.nlText.isNotEmpty() || state.draftImageId != null) {
+        if (!taskCanSwitch() || state.taskResumeAtMs != null || state.nlText.isNotEmpty() ||
+            state.draftImageIds.isNotEmpty()
+        ) {
             return
         }
         val interruption = state.transcript.lastOrNull()?.takeIf {
@@ -643,7 +662,7 @@ class McosViewModel : ViewModel() {
         val request = state.transcript.firstOrNull {
             it.id == interruption.retryOfUserMessageId && it.role == ChatRole.USER
         } ?: return
-        _uiState.update { it.copy(nlText = request.text, draftImageId = request.imageId) }
+        _uiState.update { it.copy(nlText = request.text, draftImageIds = request.imageIds) }
         rememberActiveTask()
     }
 
@@ -1223,23 +1242,27 @@ class McosViewModel : ViewModel() {
     /** Start an Agent turn for the current NL input (probe → replan loop). */
     fun agentTurn() {
         val s = _uiState.value
-        val imageId = s.draftImageId
-        if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageId == null)) return
+        val imageIds = s.draftImageIds
+        if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageIds.isEmpty())) return
 
         val config = selectedLlmConfig()
-        if (config == null && (imageId != null || agentBridgeOverride == null)) {
+        if (config == null && (imageIds.isNotEmpty() || agentBridgeOverride == null)) {
             say(ChatRole.SYSTEM, "Connect a model in Settings to run your own tasks.")
             return
         }
 
-        val goal = s.nlText.trim().ifBlank { "Describe this image." }
+        val goal = s.nlText.trim().ifBlank {
+            if (imageIds.size == 1) "Describe this image." else "Describe these images."
+        }
         val history = s.transcript.dialogueHistory()
         _events.value = emptyList()
-        _uiState.update { it.copy(nlText = "", draftImageId = null, imageError = null, lastAgentOutcome = null) }
-        val userMessageId = say(ChatRole.USER, goal, imageId = imageId)
+        _uiState.update {
+            it.copy(nlText = "", draftImageIds = emptyList(), imageError = null, lastAgentOutcome = null)
+        }
+        val userMessageId = say(ChatRole.USER, goal, imageIds = imageIds)
         launchAgentWork(AgentProgress.WAITING_FOR_MODEL, requestId = userMessageId) {
-            if (imageId != null) {
-                analyzeChatImage(imageId, goal, history, checkNotNull(config))
+            if (imageIds.isNotEmpty()) {
+                analyzeChatImages(imageIds, goal, history, checkNotNull(config))
                 return@launchAgentWork
             }
             loadPlugins()
@@ -1258,19 +1281,20 @@ class McosViewModel : ViewModel() {
         }
     }
 
-    private suspend fun analyzeChatImage(
-        imageId: String,
+    private suspend fun analyzeChatImages(
+        imageIds: List<String>,
         goal: String,
         history: List<LlmChatMessage>,
         config: LlmConfig,
     ) {
-        val jpeg = readChatImage(imageId)
-        if (jpeg == null) {
-            handleAgentResult(AgentTurnResult.Refuse("IMAGE_UNAVAILABLE", "The attachment is no longer available."))
-            return
+        val jpegs = imageIds.map { id ->
+            readChatImage(id) ?: run {
+                handleAgentResult(AgentTurnResult.Refuse("IMAGE_UNAVAILABLE", "An attachment is no longer available."))
+                return
+            }
         }
         val provider = OpenAiLlmProvider(config = config, transport = AndroidLlmHttpTransport())
-        when (val reply = provider.streamImageChat(goal, jpeg, history) {
+        when (val reply = provider.streamImageChat(goal, jpegs, history) {
             handleAgentResult(AgentTurnResult.AnswerDelta(it))
         }) {
             is LlmResponse.Ok -> handleAgentResult(AgentTurnResult.Answer(reply.content))
@@ -1519,7 +1543,7 @@ class McosViewModel : ViewModel() {
                         "Couldn’t reach the model. Check your connection and model endpoint."
                     LlmErrorCode.STREAM_INTERRUPTED -> "The model response was interrupted."
                     LlmErrorCode.EMPTY_RESPONSE -> "The model returned an empty response."
-                    "IMAGE_UNAVAILABLE" -> "This image is no longer available. Choose it again to retry."
+                    "IMAGE_UNAVAILABLE" -> "An attached image is no longer available. Choose it again to retry."
                     "IMAGE_ANALYSIS_FAILED" -> "Image request failed. Check that the selected model supports images."
                     else -> null
                 }

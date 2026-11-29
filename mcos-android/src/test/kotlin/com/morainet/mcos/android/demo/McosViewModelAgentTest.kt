@@ -386,29 +386,77 @@ class McosViewModelAgentTest {
     }
 
     @Test
-    fun `an image draft belongs to its conversation and a missing image can be edited after sending`() = runBlocking {
+    fun `image drafts belong to their conversation and retry restores every attachment`() = runBlocking {
         val conversation = vm.uiState.value.activeTaskId
-        vm.prepareChatImage(conversation) { "test-image" }
-        withTimeout(5_000) { vm.uiState.first { !it.preparingImage && it.draftImageId == "test-image" } }
+        val imageIds = listOf("first-image", "second-image")
+        vm.prepareChatImages(conversation, imageIds) { it }
+        withTimeout(5_000) { vm.uiState.first { !it.preparingImage && it.draftImageIds == imageIds } }
         vm.newTask()
-        assertNull(vm.uiState.value.draftImageId)
+        assertTrue(vm.uiState.value.draftImageIds.isEmpty())
         vm.selectTask(conversation)
-        assertEquals("test-image", vm.uiState.value.draftImageId)
+        assertEquals(imageIds, vm.uiState.value.draftImageIds)
 
         vm.onVendorKeyChange("openai", "test-key")
         vm.agentTurn()
         val failed = withTimeout(5_000) { vm.uiState.first { !it.isExecuting && it.lastAgentOutcome != null } }
-        assertEquals("test-image", failed.transcript.first().imageId)
-        assertEquals("Describe this image.", failed.transcript.first().text)
-        assertNull(failed.draftImageId)
+        assertEquals(imageIds, failed.transcript.first().imageIds)
+        assertEquals("Describe these images.", failed.transcript.first().text)
+        assertTrue(failed.draftImageIds.isEmpty())
         assertTrue(failed.transcript.last().text.contains("no longer available"))
         assertNull(bridge.lastMessage)
 
         vm.restoreRequestForEditing(failed.transcript.last().id)
-        assertEquals("test-image", vm.uiState.value.draftImageId)
-        vm.removeChatImage()
-        assertNull(vm.uiState.value.draftImageId)
-        assertEquals("Describe this image.", vm.uiState.value.nlText)
+        assertEquals(imageIds, vm.uiState.value.draftImageIds)
+        vm.removeChatImage("first-image")
+        assertEquals(listOf("second-image"), vm.uiState.value.draftImageIds)
+        assertEquals("Describe these images.", vm.uiState.value.nlText)
+    }
+
+    @Test
+    fun `image picker batches append in order and enforce the remaining slots`() = runBlocking {
+        val conversation = vm.uiState.value.activeTaskId
+        vm.prepareChatImages(conversation, listOf("first", "first", "second")) { it }
+        withTimeout(5_000) { vm.uiState.first { !it.preparingImage && it.draftImageIds.size == 2 } }
+        val attempted = mutableListOf<String>()
+        vm.prepareChatImages(conversation, listOf("third", "damaged", "extra")) {
+            attempted += it
+            if (it == "damaged") error("Unreadable image")
+            it
+        }
+        val draft = withTimeout(5_000) {
+            vm.uiState.first { !it.preparingImage && it.draftImageIds.size == 3 }
+        }
+        assertEquals(listOf("third", "damaged"), attempted)
+        assertEquals(listOf("first", "second", "third"), draft.draftImageIds)
+        assertTrue(draft.imageError.orEmpty().contains("couldn’t be opened"))
+        assertTrue(draft.imageError.orEmpty().contains("up to 4 images"))
+
+        vm.removeChatImage("second")
+        vm.prepareChatImages(conversation, listOf("fourth", "fifth")) { it }
+        val filled = withTimeout(5_000) { vm.uiState.first { !it.preparingImage && it.draftImageIds.size == 4 } }
+        assertEquals(listOf("first", "third", "fourth", "fifth"), filled.draftImageIds)
+        assertNull(filled.imageError)
+    }
+
+    @Test
+    fun `workspace reads legacy single images and saves ordered image lists`() = runBlocking {
+        val legacyStore = TestMarketplace.FakeSecureStore()
+        legacyStore.put("agent_task_workspace", """{
+            "version": 1, "activeId": "main", "tasks": [{
+                "id": "main", "draftImageId": "old-draft",
+                "messages": [{"id": 1, "role": "USER", "text": "Describe this image.", "imageId": "old-message"}]
+            }]
+        }""".trimIndent().encodeToByteArray())
+        val store = TaskWorkspaceStore(legacyStore)
+        val oldTask = checkNotNull(store.load()).tasks.single()
+        assertEquals(listOf("old-draft"), oldTask.draftImageIds)
+        assertEquals(listOf("old-message"), oldTask.messages.single().imageIds)
+        val task = oldTask.copy(
+            draftImageIds = listOf("draft-two", "draft-one"),
+            messages = oldTask.messages.map { it.copy(imageIds = listOf("sent-two", "sent-one")) },
+        )
+        store.save(TaskWorkspace(task.id, listOf(task)))
+        assertEquals(task, checkNotNull(store.load()).tasks.single())
     }
 
     @Test

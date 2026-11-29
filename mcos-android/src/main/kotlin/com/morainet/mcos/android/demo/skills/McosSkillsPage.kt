@@ -57,8 +57,6 @@ internal fun SkillsPage(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(
-            icon = Icons.Default.Extension,
-            tint = MaterialTheme.colorScheme.primary,
             title = "Skills",
             description = "Prompt-level guidance for the planner — skills steer how goals are planned, they never add commands.",
         )

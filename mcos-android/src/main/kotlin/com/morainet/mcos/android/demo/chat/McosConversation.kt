@@ -1,6 +1,7 @@
 package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -35,12 +37,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -48,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import com.morainet.mcos.android.demo.McosOutgoingBubble
 import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.shell.ChatMessage
@@ -154,11 +159,23 @@ private fun TaskMessage(
                     bottomStart = McosRadius.xl,
                     bottomEnd = McosRadius.sm,
                 ),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = McosOutgoingBubble,
+                contentColor = Color.White,
             ) {
                 Column(horizontalAlignment = Alignment.End) {
-                    message.imageId?.let { id ->
-                        ChatImagePreview(id, imageStore, Modifier.padding(McosSpace.md).size(188.dp, 144.dp))
+                    if (message.imageIds.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.padding(McosSpace.md).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(McosSpace.sm),
+                        ) {
+                            val size = if (message.imageIds.size == 1) Modifier.size(188.dp, 144.dp)
+                            else Modifier.size(136.dp, 108.dp)
+                            message.imageIds.forEachIndexed { index, id ->
+                                key(id) {
+                                    ChatImagePreview(id, imageStore, size, label = "Attached image ${index + 1}")
+                                }
+                            }
+                        }
                     }
                     SelectionContainer {
                         Text(

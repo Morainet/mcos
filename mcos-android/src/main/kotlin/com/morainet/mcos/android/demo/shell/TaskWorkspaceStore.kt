@@ -3,7 +3,10 @@ package com.morainet.mcos.android.demo.shell
 import com.morainet.mcos.android.demo.records.InspectionTask
 import com.morainet.mcos.sdk.SecureStore
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -17,6 +20,7 @@ import kotlinx.serialization.json.put
 
 internal const val FIRST_TASK_ID = "main"
 internal const val TASK_TITLE_LIMIT = 100
+internal const val MAX_CHAT_IMAGES_PER_MESSAGE = 4
 
 internal data class SavedTask(
     val id: String,
@@ -26,10 +30,10 @@ internal data class SavedTask(
     val outcome: String? = null,
     val resumeAtMs: Long? = null,
     val unfinished: Boolean = false,
-    val draftImageId: String? = null,
+    val draftImageIds: List<String> = emptyList(),
 ) {
     val visibleInHistory: Boolean
-        get() = draft.isNotBlank() || draftImageId != null || messages.isNotEmpty() || resumeAtMs != null
+        get() = draft.isNotBlank() || draftImageIds.isNotEmpty() || messages.isNotEmpty() || resumeAtMs != null
 
     fun matches(query: String): Boolean = title.contains(query, ignoreCase = true) ||
         draft.contains(query, ignoreCase = true) ||
@@ -91,21 +95,29 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
                     text = text,
                     useAsContext = message["useAsContext"]?.jsonPrimitive?.booleanOrNull ?: legacyDialogue,
                     retryOfUserMessageId = message["retryOfUserMessageId"]?.jsonPrimitive?.longOrNull,
-                    imageId = message["imageId"]?.jsonPrimitive?.contentOrNull,
+                    imageIds = message.imageIds(key = "imageIds", legacyKey = "imageId"),
                 )
             },
             outcome = outcome,
             resumeAtMs = entry["resumeAtMs"]?.jsonPrimitive?.longOrNull,
             unfinished = unfinished,
-            draftImageId = entry["draftImageId"]?.jsonPrimitive?.contentOrNull,
+            draftImageIds = entry.imageIds(key = "draftImageIds", legacyKey = "draftImageId"),
         )
+    }
+
+    private fun JsonObject.imageIds(key: String, legacyKey: String): List<String> {
+        val ids = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            ?: listOfNotNull((this[legacyKey] as? JsonPrimitive)?.contentOrNull)
+        return ids.filter(String::isNotBlank).distinct().take(MAX_CHAT_IMAGES_PER_MESSAGE)
     }
 
     private fun encodeTask(task: SavedTask): JsonObject = buildJsonObject {
         put("id", task.id)
         put("title", task.title)
         put("draft", task.draft)
-        task.draftImageId?.let { put("draftImageId", it) }
+        if (task.draftImageIds.isNotEmpty()) {
+            put("draftImageIds", buildJsonArray { task.draftImageIds.forEach { add(it) } })
+        }
         task.outcome?.let { put("outcome", it) }
         task.resumeAtMs?.let { put("resumeAtMs", it) }
         put("unfinished", task.unfinished)
@@ -117,7 +129,9 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
                     put("text", message.text)
                     put("useAsContext", message.useAsContext)
                     message.retryOfUserMessageId?.let { put("retryOfUserMessageId", it) }
-                    message.imageId?.let { put("imageId", it) }
+                    if (message.imageIds.isNotEmpty()) {
+                        put("imageIds", buildJsonArray { message.imageIds.forEach { add(it) } })
+                    }
                 })
             }
         })

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,8 +70,6 @@ internal fun McpPage(
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         PageHeader(
-            icon = Icons.Default.Hub,
-            tint = MaterialTheme.colorScheme.secondary,
             title = "MCP Servers",
             description = "Bridge external tools as commands. Enable a server, then pick which of its tools to expose.",
         )
