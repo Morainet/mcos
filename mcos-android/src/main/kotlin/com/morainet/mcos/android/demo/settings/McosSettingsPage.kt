@@ -1,254 +1,374 @@
 package com.morainet.mcos.android.demo.settings
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
-import com.morainet.mcos.android.demo.shell.LlmVendorUi
+import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
-import com.morainet.mcos.android.demo.ui.PageHeader
-import com.morainet.mcos.android.demo.ui.QuietField
+import com.morainet.mcos.android.demo.ui.GroupedWorkspaceTheme
 import com.morainet.mcos.android.demo.ui.SettingsDivider
 import com.morainet.mcos.android.demo.ui.SettingsGroup
-import com.morainet.mcos.android.demo.ui.StatusDot
 
 @Composable
 internal fun SettingsPage(
     vm: McosViewModel,
     ui: McosUiState,
+    onBack: () -> Unit,
+    onUseForChat: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader(
-            title = "API Providers",
-            description = "Pick the vendor chat uses; each keeps its own key, model and endpoint on-device.",
-        )
-        SettingsGroup {
-            Column(Modifier.selectableGroup()) {
-                ui.vendors.forEachIndexed { index, row ->
-                    val health = ui.providerHealth.firstOrNull { it.providerId == row.vendor.id }
-                    VendorRow(
-                        row = row,
-                        selected = ui.selectedVendorId == row.vendor.id,
-                        probing = ui.probing,
-                        healthy = health?.healthy,
-                        healthError = health?.errorCode,
-                        onSelect = { vm.selectVendor(row.vendor.id) },
-                        onKeyChange = { vm.onVendorKeyChange(row.vendor.id, it) },
-                        onModelChange = { vm.onVendorModelChange(row.vendor.id, it) },
-                        onEndpointChange = { vm.onVendorEndpointChange(row.vendor.id, it) },
-                        onProbe = { vm.refreshProbe() },
-                    )
-                    if (index < ui.vendors.lastIndex) SettingsDivider(inset = McosSpace.xl)
+    val row = ui.selectedVendor
+    val id = row.vendor.id
+    val health = ui.providerHealth.firstOrNull { it.providerId == id }
+    var providersExpanded by rememberSaveable { mutableStateOf(false) }
+    var modelsExpanded by remember(id) { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable(id) { mutableStateOf(row.vendor.custom) }
+    var revealKey by remember(id) { mutableStateOf(false) }
+    val status = when {
+        !row.usable -> R.string.model_settings_unconfigured
+        ui.probing -> R.string.model_settings_testing
+        health?.healthy == true -> R.string.model_settings_passed
+        health?.healthy == false -> R.string.model_settings_failed
+        else -> R.string.model_settings_not_tested
+    }
+
+    GroupedWorkspaceTheme {
+        val palette = MaterialTheme.colorScheme
+        Surface(Modifier.fillMaxSize(), color = palette.background) {
+            Box(contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 560.dp).fillMaxHeight().safeDrawingPadding()) {
+                    Column(
+                        Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                    ) {
+                        TextButton(onClick = onBack) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(stringResource(R.string.workspace_conversations))
+                        }
+                        Text(
+                            stringResource(R.string.model_settings_title),
+                            Modifier.padding(start = 4.dp, top = 4.dp).semantics { heading() },
+                            style = MaterialTheme.typography.headlineLarge,
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                stringResource(R.string.model_settings_intro),
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.onSurfaceVariant,
+                            )
+                            Surface(shape = MaterialTheme.shapes.extraLarge, color = palette.surface) {
+                                Text(
+                                    stringResource(status),
+                                    Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (row.usable && !ui.probing && health?.healthy == false) palette.error
+                                        else palette.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        GroupLabel(stringResource(R.string.model_settings_connection))
+                        SettingsGroup {
+                            Box {
+                                Surface(onClick = { providersExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+                                    FormRow(stringResource(R.string.model_settings_provider)) {
+                                        Text(
+                                            row.vendor.name,
+                                            Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = palette.onSurfaceVariant,
+                                            textAlign = TextAlign.End,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        DisclosureIcon(expanded = true)
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = providersExpanded,
+                                    onDismissRequest = { providersExpanded = false },
+                                ) {
+                                    ui.vendors.forEach { option ->
+                                        DropdownMenuItem(
+                                            text = { Text(option.vendor.name) },
+                                            trailingIcon = if (option.vendor.id == id) {
+                                                { Icon(Icons.Default.Check, contentDescription = null) }
+                                            } else null,
+                                            onClick = {
+                                                providersExpanded = false
+                                                if (option.vendor.id != id) vm.selectVendor(option.vendor.id)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            SettingsDivider(inset = 14.dp)
+                            FormRow(stringResource(R.string.model_settings_model)) {
+                                InlineField(
+                                    label = stringResource(R.string.model_settings_model),
+                                    value = row.model,
+                                    hint = row.vendor.defaultModel.ifBlank {
+                                        stringResource(R.string.model_settings_model)
+                                    },
+                                    onValueChange = { vm.onVendorModelChange(id, it) },
+                                )
+                                if (row.vendor.models.isNotEmpty()) {
+                                    Box {
+                                        IconButton(onClick = { modelsExpanded = true }, modifier = Modifier.size(48.dp)) {
+                                            Icon(
+                                                Icons.Default.KeyboardArrowDown,
+                                                stringResource(R.string.model_settings_pick_model),
+                                                tint = palette.primary,
+                                            )
+                                        }
+                                        DropdownMenu(
+                                            expanded = modelsExpanded,
+                                            onDismissRequest = { modelsExpanded = false },
+                                        ) {
+                                            row.vendor.models.forEach { model ->
+                                                DropdownMenuItem(text = { Text(model) }, onClick = {
+                                                    vm.onVendorModelChange(id, model)
+                                                    modelsExpanded = false
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        GroupLabel(stringResource(R.string.model_settings_credentials), Modifier.padding(top = 14.dp))
+                        SettingsGroup {
+                            val keyLabel = stringResource(
+                                if (row.vendor.keyOptional) R.string.model_settings_key_optional
+                                else R.string.model_settings_key,
+                            )
+                            FormRow(keyLabel) {
+                                InlineField(
+                                    label = keyLabel,
+                                    value = row.apiKey,
+                                    hint = row.vendor.keyHint,
+                                    onValueChange = { vm.onVendorKeyChange(id, it) },
+                                    keyboardType = KeyboardType.Password,
+                                    visualTransformation = if (revealKey) VisualTransformation.None
+                                        else PasswordVisualTransformation(),
+                                )
+                                IconButton(onClick = { revealKey = !revealKey }, modifier = Modifier.size(48.dp)) {
+                                    Icon(
+                                        if (revealKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        stringResource(
+                                            if (revealKey) R.string.model_settings_hide_key
+                                            else R.string.model_settings_show_key,
+                                        ),
+                                        tint = palette.primary,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            stringResource(R.string.model_settings_direct),
+                            Modifier.padding(start = 10.dp, top = 6.dp, bottom = 14.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.onSurfaceVariant,
+                        )
+                        SettingsGroup {
+                            Surface(
+                                onClick = { advancedExpanded = !advancedExpanded },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                FormRow(stringResource(R.string.model_settings_advanced)) {
+                                    Box(Modifier.weight(1f))
+                                    DisclosureIcon(advancedExpanded)
+                                }
+                            }
+                            if (advancedExpanded) {
+                                SettingsDivider(inset = 14.dp)
+                                val label = stringResource(R.string.model_settings_endpoint)
+                                FormRow(label) {
+                                    InlineField(
+                                        label = label,
+                                        value = row.endpoint,
+                                        hint = "https://…",
+                                        onValueChange = { vm.onVendorEndpointChange(id, it) },
+                                        keyboardType = KeyboardType.Uri,
+                                    )
+                                }
+                            }
+                        }
+                        val note = when {
+                            !row.usable -> stringResource(R.string.model_settings_required)
+                            !ui.probing && health?.healthy == false ->
+                                stringResource(R.string.model_settings_error, health.errorCode ?: "UNKNOWN")
+                            else -> null
+                        }
+                        if (note != null) {
+                            Text(
+                                note,
+                                Modifier.padding(start = 10.dp, top = 6.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    SettingsDivider(inset = 0.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(McosSpace.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = vm::refreshProbe,
+                            enabled = row.usable && !ui.probing,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            if (ui.probing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.padding(end = 6.dp).size(14.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                            }
+                            Text(stringResource(
+                                if (ui.probing) R.string.model_settings_testing else R.string.model_settings_test,
+                            ))
+                        }
+                        Button(
+                            onClick = onUseForChat,
+                            enabled = row.usable,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.model_settings_use))
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(McosSpace.xl))
     }
 }
 
 @Composable
-private fun VendorRow(
-    row: LlmVendorUi,
-    selected: Boolean,
-    probing: Boolean,
-    healthy: Boolean?,
-    healthError: String?,
-    onSelect: () -> Unit,
-    onKeyChange: (String) -> Unit,
-    onModelChange: (String) -> Unit,
-    onEndpointChange: (String) -> Unit,
-    onProbe: () -> Unit,
-) {
-    val palette = MaterialTheme.colorScheme
-    var expanded by remember { mutableStateOf(selected && row.apiKey.isBlank()) }
-    var revealKey by remember { mutableStateOf(false) }
-
-    Column(Modifier.fillMaxWidth().animateContentSize().padding(horizontal = McosSpace.xl, vertical = McosSpace.xs)) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier.weight(1f)
-                    .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
-                    .padding(vertical = McosSpace.md),
-                horizontalArrangement = Arrangement.spacedBy(McosSpace.lg),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (selected) {
-                    Icon(
-                        Icons.Default.Check,
-                        contentDescription = null,
-                        tint = palette.primary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                } else {
-                    Spacer(Modifier.width(20.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(row.vendor.name, style = MaterialTheme.typography.bodyLarge, color = palette.onSurface)
-                    val (dot, statusText) = when {
-                        healthy == true -> palette.primary to "ready · ${row.model}"
-                        healthy == false -> palette.error to "down · ${healthError ?: "probe failed"}"
-                        row.apiKey.isNotBlank() || row.vendor.keyOptional ->
-                            palette.secondary to "configured · ${row.model}"
-                        else -> palette.onSurfaceVariant to "no key"
-                    }
-                    StatusDot(color = dot, text = statusText)
-                }
-            }
-            TextButton(onClick = { expanded = !expanded }) {
-                Text(if (expanded) "Hide" else "Edit")
-            }
-        }
-
-        if (expanded) {
-            Spacer(Modifier.height(McosSpace.lg))
-            FieldLabel("API key" + if (row.vendor.keyOptional) " · optional" else "")
-            QuietField(
-                value = row.apiKey,
-                onValueChange = onKeyChange,
-                placeholder = row.vendor.keyHint,
-                modifier = Modifier.fillMaxWidth(),
-                visualTransformation = if (revealKey) VisualTransformation.None else PasswordVisualTransformation(),
-                trailing = {
-                    IconButton(onClick = { revealKey = !revealKey }) {
-                        Icon(
-                            if (revealKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = if (revealKey) "Hide key" else "Show key",
-                            tint = palette.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                },
-            )
-            Spacer(Modifier.height(McosSpace.md))
-            FieldLabel("Model")
-            QuietField(
-                value = row.model,
-                onValueChange = onModelChange,
-                placeholder = row.vendor.defaultModel.ifBlank { "model name" },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (row.vendor.models.isNotEmpty()) {
-                Spacer(Modifier.height(McosSpace.sm))
-                Row(horizontalArrangement = Arrangement.spacedBy(McosSpace.sm)) {
-                    row.vendor.models.forEach { m ->
-                        FilterChip(
-                            selected = row.model == m,
-                            onClick = { onModelChange(m) },
-                            label = {
-                                Text(m, style = MaterialTheme.typography.labelSmall)
-                            },
-                            shape = RoundedCornerShape(McosRadius.pill),
-                            border = BorderStroke(1.dp, palette.outline),
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = palette.surface,
-                                selectedContainerColor = palette.primary,
-                                selectedLabelColor = palette.onPrimary,
-                            ),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(McosSpace.md))
-            FieldLabel("Endpoint")
-            QuietField(
-                value = row.endpoint,
-                onValueChange = onEndpointChange,
-                placeholder = "https://…/v1/chat/completions",
-                modifier = Modifier.fillMaxWidth(),
-                mono = true,
-            )
-            Spacer(Modifier.height(McosSpace.lg))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Button(
-                    onClick = onProbe,
-                    enabled = !probing && row.usable,
-                    shape = RoundedCornerShape(McosRadius.md),
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
-                ) {
-                    if (probing) {
-                        CircularProgressIndicator(
-                            Modifier.size(14.dp), strokeWidth = 2.dp,
-                            color = palette.onPrimary,
-                        )
-                        Spacer(Modifier.width(McosSpace.sm))
-                        Text("Testing…")
-                    } else {
-                        Icon(
-                            Icons.Default.CheckCircle, contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(McosSpace.xs))
-                        Text("Test")
-                    }
-                }
-                Spacer(Modifier.width(McosSpace.lg))
-                if (!row.usable) {
-                    Text(
-                        if (row.vendor.custom) "enter endpoint + model + key" else "enter an API key",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FieldLabel(text: String) {
+private fun GroupLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Medium,
+        modifier.padding(start = 10.dp, bottom = 5.dp).semantics { heading() },
+        style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(bottom = McosSpace.sm, start = McosSpace.xs),
+    )
+}
+
+@Composable
+private fun FormRow(label: String, content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(McosSpace.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(0.52f), style = MaterialTheme.typography.bodyMedium)
+        content()
+    }
+}
+
+@Composable
+private fun DisclosureIcon(expanded: Boolean) {
+    Icon(
+        if (expanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        modifier = Modifier.size(20.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun RowScope.InlineField(
+    label: String,
+    value: String,
+    hint: String,
+    onValueChange: (String) -> Unit,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    val palette = MaterialTheme.colorScheme
+    val textStyle = MaterialTheme.typography.bodyMedium
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).semantics { contentDescription = label },
+        textStyle = textStyle.copy(color = palette.onSurface, textAlign = TextAlign.End),
+        singleLine = true,
+        cursorBrush = SolidColor(palette.primary),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
+        visualTransformation = visualTransformation,
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                if (value.isEmpty()) {
+                    Text(hint, style = textStyle, color = palette.onSurfaceVariant, maxLines = 1)
+                }
+                inner()
+            }
+        },
     )
 }

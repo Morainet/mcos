@@ -53,7 +53,7 @@ import com.morainet.mcos.android.demo.chat.AgentPage
 import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
 import com.morainet.mcos.android.demo.chat.TaskLibraryPage
-import com.morainet.mcos.android.demo.chat.TaskMenu
+import com.morainet.mcos.android.demo.chat.WorkspaceDrawer
 import com.morainet.mcos.android.demo.marketplace.MarketplaceCard
 import com.morainet.mcos.android.demo.marketplace.MarketplaceViewModel
 import com.morainet.mcos.android.demo.marketplace.RecipeWizardDialog
@@ -143,7 +143,12 @@ internal fun MCOSApp(
             } else {
                 Modifier
             }
-            Crossfade(targetState = page, modifier = pageModifier, label = "shell-page") { current ->
+            val contentPage = if (page == ShellPage.MENU) ShellPage.AGENT else page
+            Crossfade(targetState = contentPage, modifier = pageModifier, label = "shell-page") { current ->
+                if (current == ShellPage.SETTINGS || current == ShellPage.MODEL_SETUP) {
+                    SettingsPage(vm = vm, ui = ui, onBack = goBack, onUseForChat = { page = ShellPage.AGENT })
+                    return@Crossfade
+                }
                 val palette = MaterialTheme.colorScheme
                 val background = if (current == ShellPage.AGENT) palette.background else palette.surfaceContainer
                 Column(
@@ -171,20 +176,6 @@ internal fun MCOSApp(
                             },
                             onOpenMenu = { page = ShellPage.MENU },
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
-                        )
-                        ShellPage.MENU -> TaskMenu(
-                            canRunSample = canSwitch && ui.taskResumeAtMs == null,
-                            onChangeDarkTheme = onChangeDarkTheme,
-                            onOpenHistory = {
-                                vm.searchTaskHistory("")
-                                page = ShellPage.HISTORY
-                            },
-                            onOpenModelSettings = { page = ShellPage.SETTINGS },
-                            onOpenCapabilities = { page = ShellPage.TOOLS },
-                            onRunSample = {
-                                page = ShellPage.AGENT
-                                vm.runInspectionTask()
-                            },
                         )
                         ShellPage.HISTORY -> TaskLibraryPage(
                             ui = ui,
@@ -249,12 +240,38 @@ internal fun MCOSApp(
                             }
                         }
 
-                        ShellPage.SETTINGS, ShellPage.MODEL_SETUP -> SettingsPage(vm = vm, ui = ui)
+                        ShellPage.MENU, ShellPage.SETTINGS, ShellPage.MODEL_SETUP -> Unit
                     }
                 }
             }
             if (galleryVisible) {
                 ChatImageGallery(previewImageIds, previewStart, imageStore, onClose = closeGallery)
+            }
+            if (page == ShellPage.MENU) {
+                WorkspaceDrawer(
+                    ui = ui,
+                    canSwitch = canSwitch,
+                    onDismiss = goBack,
+                    onNewTask = {
+                        vm.newTask()
+                        page = ShellPage.AGENT
+                    },
+                    onOpenTask = { id ->
+                        vm.selectTask(id)
+                        page = ShellPage.AGENT
+                    },
+                    onOpenHistory = {
+                        vm.searchTaskHistory("")
+                        page = ShellPage.HISTORY
+                    },
+                    onOpenModels = { page = ShellPage.SETTINGS },
+                    onOpenCapabilities = { page = ShellPage.TOOLS },
+                    onChangeDarkTheme = onChangeDarkTheme,
+                    onRunSample = {
+                        page = ShellPage.AGENT
+                        vm.runInspectionTask()
+                    },
+                )
             }
         }
 
