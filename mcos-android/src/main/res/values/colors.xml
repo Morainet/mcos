@@ -3,7 +3,6 @@
     <color name="mcos_window_bg">#FFFFFF</color>
     <color name="mcos_window_bg_dark">#101216</color>
     <color name="mcos_splash_bg">#FFFFFF</color>
-    <color name="mcos_launcher_background">#FFFFFF</color>
     <color name="mcos_mark_body">#17483B</color>
     <color name="mcos_mark_fold">#5B9F86</color>
 </resources>
