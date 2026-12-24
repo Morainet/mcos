@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.sp
 object McosColor {
     val bg = Color(0xFFFFFFFF)
     val surface = Color(0xFFFFFFFF)
-    val surfaceAlt = Color(0xFFF0F2F6)
+    val surfaceAlt = Color(0xFFEFF1F6)
     val console = Color(0xFF17141F)
     val consoleDim = Color(0xFF241F31)
 
@@ -39,13 +39,13 @@ object McosColor {
     val consoleWarn = Color(0xFFFBBF24)
     val consoleDanger = Color(0xFFF87171)
     val consoleSuccess = Color(0xFF2DD4BF)
-    val border = Color(0xFFDCE0E8)
+    val border = Color(0xFFE1E4ED)
 
-    val fg = Color(0xFF181B24)
-    val fgMuted = Color(0xFF586175)
+    val fg = Color(0xFF161921)
+    val fgMuted = Color(0xFF606779)
 
     // Semantic accents.
-    val accent = Color(0xFF075CC8)
+    val accent = Color(0xFF3858D6)
     val accentDeep = Color(0xFF173A69)
     val accentSoft = Color(0xFFE1ECFF)
     val onAccent = Color(0xFFFFFFFF)
@@ -112,11 +112,8 @@ private val DarkWarning = Color(0xFFFFCF83)
 internal val McosWarningColor: Color
     @Composable get() = if (LocalMcosDarkTheme.current) DarkWarning else McosColor.warn
 
-internal val McosOutgoingBubble: Color
-    @Composable get() = if (LocalMcosDarkTheme.current) Color(0xFF2257A6) else Color(0xFF1462C8)
-
 private val McosDarkColors = darkColorScheme(
-    primary = Color(0xFF83B5FF),
+    primary = Color(0xFFA7BAFF),
     onPrimary = Color(0xFF092850),
     primaryContainer = Color(0xFF263A58),
     onPrimaryContainer = Color(0xFFD8E9FF),
@@ -129,7 +126,7 @@ private val McosDarkColors = darkColorScheme(
     onSurface = Color(0xFFF1F3F8),
     surfaceVariant = Color(0xFF242A34),
     onSurfaceVariant = Color(0xFFB8C0CF),
-    surfaceContainer = Color(0xFF151820),
+    surfaceContainer = Color(0xFF13161C),
     surfaceContainerHigh = Color(0xFF29303C),
     outline = Color(0xFF818B9F),
     outlineVariant = Color(0xFF353F50),
@@ -151,7 +148,7 @@ private val McosLightColors = lightColorScheme(
     onSurface = McosColor.fg,
     surfaceVariant = McosColor.surfaceAlt,
     onSurfaceVariant = McosColor.fgMuted,
-    surfaceContainer = Color(0xFFF2F2F7),
+    surfaceContainer = Color(0xFFF5F6FA),
     surfaceContainerHigh = Color(0xFFE9EDF5),
     outline = Color(0xFF737E90),
     outlineVariant = McosColor.border,

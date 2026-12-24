@@ -38,7 +38,7 @@ import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.shell.SkillUi
 import com.morainet.mcos.android.demo.ui.IconBadge
-import com.morainet.mcos.android.demo.ui.PageHeader
+import com.morainet.mcos.android.demo.ui.PageDescription
 import com.morainet.mcos.android.demo.ui.QuietField
 import com.morainet.mcos.android.demo.ui.SectionLabel
 
@@ -56,9 +56,8 @@ internal fun SkillsPage(
     ui: McosUiState,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader(
-            title = "Skills",
-            description = "Prompt-level guidance for the planner — skills steer how goals are planned, they never add commands.",
+        PageDescription(
+            "Prompt-level guidance for the planner — skills steer how goals are planned, they never add commands.",
         )
 
         if (ui.skills.isEmpty()) {

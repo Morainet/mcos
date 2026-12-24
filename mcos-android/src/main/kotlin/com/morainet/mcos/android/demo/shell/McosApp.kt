@@ -5,19 +5,16 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
-import androidx.compose.foundation.background
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Notifications
@@ -39,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.font.FontFamily
@@ -49,6 +47,7 @@ import com.morainet.mcos.android.AppDeps
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.McosTheme
 import com.morainet.mcos.android.demo.McosWarningColor
+import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.chat.AgentPage
 import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
@@ -64,8 +63,10 @@ import com.morainet.mcos.android.demo.skills.SkillsPage
 import com.morainet.mcos.android.demo.tools.DslInputCard
 import com.morainet.mcos.android.demo.tools.OutputLog
 import com.morainet.mcos.android.demo.tools.StatusBar
-import com.morainet.mcos.android.demo.ui.NavigationButton
-import com.morainet.mcos.android.demo.ui.PageHeader
+import com.morainet.mcos.android.demo.ui.McosPage
+import com.morainet.mcos.android.demo.ui.McosToolbar
+import com.morainet.mcos.android.demo.ui.McosToolbarBack
+import com.morainet.mcos.android.demo.ui.PageDescription
 import com.morainet.mcos.android.demo.ui.SettingsDivider
 import com.morainet.mcos.android.demo.ui.SettingsGroup
 import com.morainet.mcos.android.demo.ui.SettingsNavigationRow
@@ -138,34 +139,20 @@ internal fun MCOSApp(
 
     McosTheme(dark = darkTheme) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            val pageModifier = if (galleryVisible) {
+            val pageModifier = if (galleryVisible || page == ShellPage.MENU) {
                 Modifier.clearAndSetSemantics { invisibleToUser() }
             } else {
                 Modifier
             }
-            val contentPage = if (page == ShellPage.MENU) ShellPage.AGENT else page
-            Crossfade(targetState = contentPage, modifier = pageModifier, label = "shell-page") { current ->
+            val navigation = updateTransition(page.content, label = "shell-page")
+            navigation.WorkspacePages(pageModifier) { current ->
                 if (current == ShellPage.SETTINGS || current == ShellPage.MODEL_SETUP) {
                     SettingsPage(vm = vm, ui = ui, onBack = goBack, onUseForChat = { page = ShellPage.AGENT })
-                    return@Crossfade
+                    return@WorkspacePages
                 }
-                val palette = MaterialTheme.colorScheme
-                val background = if (current == ShellPage.AGENT) palette.background else palette.surfaceContainer
-                Column(
-                    Modifier
-                        .fillMaxSize()
-                        .background(background)
-                        .safeDrawingPadding()
-                        .padding(
-                            horizontal = if (current == ShellPage.AGENT) McosSpace.xl else McosSpace.lg,
-                            vertical = McosSpace.md
-                        )
-                ) {
-                    if (current != ShellPage.AGENT && current != ShellPage.HISTORY) {
-                        NavigationButton(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Back", goBack)
-                    }
-                    when (current) {
-                        ShellPage.AGENT -> AgentPage(
+                if (current == ShellPage.AGENT) {
+                    McosPage {
+                        AgentPage(
                             vm = vm,
                             ui = ui,
                             canSwitch = canSwitch,
@@ -174,13 +161,37 @@ internal fun MCOSApp(
                                 previewStart = index
                                 previewImageIds = ArrayList(ids)
                             },
-                            onOpenMenu = { page = ShellPage.MENU },
+                            onOpenSearch = {
+                                vm.searchTaskHistory("")
+                                page = ShellPage.HOME_SEARCH
+                            },
+                            onOpenMenu = {
+                                if (ui.taskSearchQuery.isNotEmpty()) vm.searchTaskHistory("")
+                                page = ShellPage.MENU
+                            },
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
                         )
-                        ShellPage.HISTORY -> TaskLibraryPage(
+                    }
+                    return@WorkspacePages
+                }
+                McosPage(background = MaterialTheme.colorScheme.surfaceContainer) {
+                    val toolbarTitle = when (current) {
+                        ShellPage.SKILLS -> R.string.workspace_skills
+                        ShellPage.MCP -> R.string.workspace_mcp_servers
+                        ShellPage.TOOLS -> R.string.workspace_capabilities
+                        else -> null
+                    }
+                    if (toolbarTitle != null) {
+                        McosToolbar(title = stringResource(toolbarTitle), navigation = { McosToolbarBack(goBack) })
+                    }
+                    when (current) {
+                        ShellPage.HISTORY, ShellPage.SEARCH, ShellPage.HOME_SEARCH -> TaskLibraryPage(
                             ui = ui,
                             canSwitch = canSwitch,
                             onBack = goBack,
+                            openForSearch = current.isSearch,
+                            backToDrawer = current.parent() == ShellPage.MENU,
+                            canFocusSearch = transition.currentState == EnterExitState.Visible,
                             onSearch = vm::searchTaskHistory,
                             onRename = vm::renameTask,
                             onNewTask = {
@@ -196,16 +207,17 @@ internal fun MCOSApp(
                         ShellPage.SKILLS -> SkillsPage(vm = vm, ui = ui)
                         ShellPage.MCP -> McpPage(vm = vm, ui = ui)
                         ShellPage.TOOLS -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                            PageHeader(
-                                title = "Capabilities",
-                                description = "Manage tools, skills and device permissions.",
-                            )
+                            PageDescription(stringResource(R.string.workspace_capabilities_page_detail))
                             SettingsGroup {
-                                SettingsNavigationRow("Skills", Icons.Default.Extension, { page = ShellPage.SKILLS })
+                                SettingsNavigationRow(
+                                    stringResource(R.string.workspace_skills), Icons.Default.Extension, { page = ShellPage.SKILLS },
+                                )
                                 SettingsDivider()
-                                SettingsNavigationRow("MCP servers", Icons.Default.Hub, { page = ShellPage.MCP })
+                                SettingsNavigationRow(
+                                    stringResource(R.string.workspace_mcp_servers), Icons.Default.Hub, { page = ShellPage.MCP },
+                                )
                                 SettingsDivider()
-                                SettingsNavigationRow("Media and notification permissions", Icons.Default.Notifications, {
+                                SettingsNavigationRow(stringResource(R.string.workspace_permissions), Icons.Default.Notifications, {
                                     val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                         arrayOf(
                                             Manifest.permission.POST_NOTIFICATIONS,
@@ -240,14 +252,14 @@ internal fun MCOSApp(
                             }
                         }
 
-                        ShellPage.MENU, ShellPage.SETTINGS, ShellPage.MODEL_SETUP -> Unit
+                        ShellPage.AGENT, ShellPage.MENU, ShellPage.SETTINGS, ShellPage.MODEL_SETUP -> Unit
                     }
                 }
             }
             if (galleryVisible) {
                 ChatImageGallery(previewImageIds, previewStart, imageStore, onClose = closeGallery)
             }
-            if (page == ShellPage.MENU) {
+            if (page == ShellPage.MENU && navigation.currentState == ShellPage.AGENT) {
                 WorkspaceDrawer(
                     ui = ui,
                     canSwitch = canSwitch,
@@ -260,6 +272,7 @@ internal fun MCOSApp(
                         vm.selectTask(id)
                         page = ShellPage.AGENT
                     },
+                    onOpenSearch = { page = ShellPage.SEARCH },
                     onOpenHistory = {
                         vm.searchTaskHistory("")
                         page = ShellPage.HISTORY
@@ -294,10 +307,10 @@ internal fun MCOSApp(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                         )
-                        Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.sm))
+                        Spacer(Modifier.height(McosSpace.sm))
                         Text(confirmation.reason, style = MaterialTheme.typography.bodyMedium)
                         confirmation.sideEffectClass?.let { risk ->
-                            Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.md))
+                            Spacer(Modifier.height(McosSpace.md))
                             Text(
                                 "Risk level: $risk",
                                 style = MaterialTheme.typography.labelMedium,
@@ -330,7 +343,7 @@ internal fun MCOSApp(
                 text = {
                     Column {
                         Text("The agent staged this plan:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.sm))
+                        Spacer(Modifier.height(McosSpace.sm))
                         Text(
                             preview,
                             fontFamily = FontFamily.Monospace,
@@ -358,7 +371,7 @@ internal fun MCOSApp(
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text("by ${meta.publisherName}", style = MaterialTheme.typography.labelMedium)
-                        Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.md))
+                        Spacer(Modifier.height(McosSpace.md))
                         if (meta.permissionsPreview.isEmpty()) {
                             Text("No permissions requested.", style = MaterialTheme.typography.bodyMedium)
                         } else {
@@ -388,7 +401,7 @@ internal fun MCOSApp(
                             }
                         }
                         if (meta.commandsPreview.isNotEmpty()) {
-                            Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.md))
+                            Spacer(Modifier.height(McosSpace.md))
                             Text(
                                 "Commands: " + meta.commandsPreview.joinToString(", "),
                                 fontFamily = FontFamily.Monospace,
@@ -396,7 +409,7 @@ internal fun MCOSApp(
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
-                        Spacer(_root_ide_package_.androidx.compose.ui.Modifier.Companion.height(_root_ide_package_.com.morainet.mcos.android.demo.McosSpace.md))
+                        Spacer(Modifier.height(McosSpace.md))
                         Text(
                             "The artifact is verified (SHA-256 + publisher signature) before activation.",
                             style = MaterialTheme.typography.labelSmall,
@@ -430,15 +443,5 @@ internal fun MCOSApp(
                 onConfirm = { marketVm.confirmUpdate() },
             )
         }
-    }
-}
-
-private enum class ShellPage {
-    AGENT, MENU, HISTORY, SETTINGS, MODEL_SETUP, TOOLS, SKILLS, MCP;
-
-    fun parent(): ShellPage = when (this) {
-        SKILLS, MCP -> TOOLS
-        HISTORY, SETTINGS, TOOLS -> MENU
-        MENU, MODEL_SETUP, AGENT -> AGENT
     }
 }

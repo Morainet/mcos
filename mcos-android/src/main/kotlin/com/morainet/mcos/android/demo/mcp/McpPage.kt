@@ -50,7 +50,7 @@ import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.shell.McpServerUi
 import com.morainet.mcos.android.demo.shell.McpToolUi
 import com.morainet.mcos.android.demo.ui.IconBadge
-import com.morainet.mcos.android.demo.ui.PageHeader
+import com.morainet.mcos.android.demo.ui.PageDescription
 import com.morainet.mcos.android.demo.ui.QuietField
 import com.morainet.mcos.android.demo.ui.SectionLabel
 import com.morainet.mcos.android.demo.ui.StatusDot
@@ -69,9 +69,8 @@ internal fun McpPage(
     ui: McosUiState,
 ) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        PageHeader(
-            title = "MCP Servers",
-            description = "Bridge external tools as commands. Enable a server, then pick which of its tools to expose.",
+        PageDescription(
+            "Bridge external tools as commands. Enable a server, then pick which of its tools to expose.",
         )
 
         // ── Configured servers ───────────────────────────────────────────

@@ -46,6 +46,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
+import com.morainet.mcos.android.demo.ui.McosToolbar
+import com.morainet.mcos.android.demo.ui.McosToolbarButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,13 +97,11 @@ internal fun ChatImageGallery(
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = McosSpace.md),
         ) {
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.align(Alignment.End),
-                colors = toolbarColors,
-            ) {
-                Icon(Icons.Default.Close, contentDescription = "Close image preview")
-            }
+            McosToolbar(
+                actions = {
+                    McosToolbarButton(Icons.Default.Close, "Close image preview", onClose, colors = toolbarColors)
+                },
+            )
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.weight(1f).fillMaxWidth(),

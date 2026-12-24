@@ -184,7 +184,14 @@ data class ChatMessage(
     val imageIds: List<String> = emptyList(),
 )
 
-data class TaskHistoryEntry(val id: String, val title: String, val subtitle: String)
+data class TaskHistoryEntry(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val status: TaskHistoryStatus? = null,
+)
+
+enum class TaskHistoryStatus { WAITING, RUNNING, DRAFT }
 
 /**
  * Editable UI state for one LLM vendor: the [vendor] preset plus the user's
@@ -534,12 +541,12 @@ class McosViewModel : ViewModel() {
                     task.draft.trim().lineSequence().first().take(TASK_TITLE_LIMIT)
                         .ifBlank { if (task.draftImageIds.isNotEmpty()) "Image draft" else "Untitled task" }
                 },
-                when {
-                    task.resumeAtMs != null -> "Waiting to resume"
-                    task.unfinished -> "In progress"
-                    task.outcome != null -> task.outcome.lineSequence().first()
-                    task.messages.isEmpty() -> "Draft"
-                    else -> ""
+                subtitle = task.outcome?.lineSequence()?.first().orEmpty(),
+                status = when {
+                    task.resumeAtMs != null -> TaskHistoryStatus.WAITING
+                    task.unfinished -> TaskHistoryStatus.RUNNING
+                    task.outcome == null && task.messages.isEmpty() -> TaskHistoryStatus.DRAFT
+                    else -> null
                 },
             )
         }

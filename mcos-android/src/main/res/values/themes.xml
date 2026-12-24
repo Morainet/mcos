@@ -14,9 +14,9 @@
 
     <style name="Base.Theme.McosShell.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/mcos_splash_bg</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/mcos_splash_logo</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/mcos_launcher_halo</item>
         <item name="postSplashScreenTheme">@style/Theme.McosShell</item>
         <item name="android:statusBarColor">@color/mcos_splash_bg</item>
-        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

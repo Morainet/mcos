@@ -7,8 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,10 +15,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
@@ -27,49 +24,39 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.AgentProgress
 import com.morainet.mcos.android.demo.shell.MAX_CHAT_IMAGES_PER_MESSAGE
 import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
-import com.morainet.mcos.android.demo.ui.NavigationButton
+import com.morainet.mcos.android.demo.ui.McosToolbar
+import com.morainet.mcos.android.demo.ui.McosToolbarButton
 
 @Composable
 internal fun AgentPage(
@@ -79,6 +66,7 @@ internal fun AgentPage(
     imageStore: ChatImageStore,
     onOpenImages: (List<String>, Int) -> Unit,
     onOpenMenu: () -> Unit,
+    onOpenSearch: () -> Unit,
     onConnectModel: () -> Unit,
 ) {
     val canStart = canSwitch && ui.taskResumeAtMs == null
@@ -97,6 +85,9 @@ internal fun AgentPage(
         if (taskId != null) vm.prepareChatImages(taskId, uris, imageStore::import)
     }
     val focus = LocalFocusManager.current
+    val editor = remember { FocusRequester() }
+    var modelPickerOpen by rememberSaveable { mutableStateOf(false) }
+    val canChooseModel = canStart && !ui.agentWorking
     val openImagePreview: (List<String>, Int) -> Unit = { ids, index ->
         focus.clearFocus()
         onOpenImages(ids, index)
@@ -114,8 +105,18 @@ internal fun AgentPage(
         Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
             if (!compact || !keyboardVisible) {
                 ChatHeader(
+                    model = ui.selectedVendor.takeIf { it.usable }?.model,
+                    canChooseModel = canChooseModel,
+                    onChooseModel = {
+                        focus.clearFocus()
+                        modelPickerOpen = true
+                    },
                     canCreate = canSwitch &&
                         (ui.transcript.isNotEmpty() || ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty()),
+                    onOpenSearch = {
+                        focus.clearFocus()
+                        onOpenSearch()
+                    },
                     onOpenMenu = {
                         focus.clearFocus()
                         onOpenMenu()
@@ -136,8 +137,18 @@ internal fun AgentPage(
             }
             val feed = Modifier.fillMaxWidth().weight(1f)
             if (ui.transcript.isEmpty()) {
-                Box(feed.padding(horizontal = McosSpace.xl), contentAlignment = Alignment.Center) {
-                    if (!compact) EmptyConversation()
+                BoxWithConstraints(feed, contentAlignment = Alignment.Center) {
+                    if (maxHeight >= 144.dp) {
+                        AgentWelcome(
+                            availableHeight = maxHeight,
+                            showPrompts = !keyboardVisible && ui.nlText.isEmpty() &&
+                                ui.draftImageIds.isEmpty() && canStart,
+                            onPrompt = {
+                                vm.onNlTextChange(it)
+                                editor.requestFocus()
+                            },
+                        )
+                    }
                 }
             } else {
                 key(ui.activeTaskId) {
@@ -158,24 +169,27 @@ internal fun AgentPage(
                 if (progress != null) {
                     TaskProgress(progress)
                 } else if (!ui.agentWorking && ui.taskResumeAtMs != null) {
-                    TaskProgress("Waiting to resume", spinning = false)
+                    TaskProgress(stringResource(R.string.chat_waiting), spinning = false)
                 }
             }
             TaskComposer(
+                taskId = ui.activeTaskId,
                 text = ui.nlText,
                 enabled = ui.tasksReady,
                 canRun = canRun,
                 running = ui.agentWorking,
-                maxLines = if (compact) 2 else 5,
+                compact = compact,
+                editor = editor,
                 attachment = {
                     DraftImageStrip(
                         imageIds = ui.draftImageIds,
                         imageStore = imageStore,
+                        compact = compact,
                         enabled = canSwitch,
                         onRemove = vm::removeChatImage,
                         onOpen = { openImagePreview(ui.draftImageIds, it) },
                     )
-                    val status = if (ui.preparingImage) "Preparing images…" else ui.imageError
+                    val status = if (ui.preparingImage) stringResource(R.string.chat_preparing) else ui.imageError
                     if (status != null) {
                         Text(
                             status,
@@ -195,6 +209,21 @@ internal fun AgentPage(
                 onStop = vm::cancelAgentTurn,
             )
         }
+    }
+    if (modelPickerOpen && canChooseModel) {
+        ModelPickerSheet(
+            vendors = ui.vendors,
+            currentId = ui.selectedVendor.vendor.id,
+            onDismiss = { modelPickerOpen = false },
+            onSelect = { id ->
+                modelPickerOpen = false
+                if (id != ui.selectedVendor.vendor.id) vm.selectVendor(id)
+            },
+            onSettings = {
+                modelPickerOpen = false
+                onConnectModel()
+            },
+        )
     }
     if (quickTasksOpen) {
         QuickTasksSheet(
@@ -231,6 +260,7 @@ private object ChatImagesPicker : ActivityResultContract<Int, List<Uri>>() {
 private fun DraftImageStrip(
     imageIds: List<String>,
     imageStore: ChatImageStore,
+    compact: Boolean,
     enabled: Boolean,
     onRemove: (String) -> Unit,
     onOpen: (Int) -> Unit,
@@ -244,10 +274,10 @@ private fun DraftImageStrip(
     ) {
         imageIds.forEachIndexed { index, id ->
             key(id) {
-                Box(Modifier.size(84.dp)) {
+                Box(Modifier.size(if (compact) 56.dp else 84.dp)) {
                     ChatImagePreview(
                         id, imageStore, Modifier.fillMaxSize(),
-                        label = "Attached image ${index + 1}",
+                        label = stringResource(R.string.chat_attached, index + 1),
                         onOpen = { onOpen(index) },
                     )
                     FilledTonalIconButton(
@@ -257,7 +287,7 @@ private fun DraftImageStrip(
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Remove image ${index + 1}",
+                            contentDescription = stringResource(R.string.chat_remove, index + 1),
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -268,124 +298,45 @@ private fun DraftImageStrip(
 }
 
 @Composable
-private fun EmptyConversation() {
-    val palette = MaterialTheme.colorScheme
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            Modifier.size(66.dp).background(palette.primaryContainer, RoundedCornerShape(22.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_launcher_foreground),
-                contentDescription = null,
-                tint = palette.primary,
-                modifier = Modifier.size(54.dp),
-            )
-        }
-        Spacer(Modifier.height(McosSpace.xl))
-        Text(
-            "What would you like to do?",
-            color = MaterialTheme.colorScheme.onBackground,
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun ChatHeader(canCreate: Boolean, onOpenMenu: () -> Unit, onNewTask: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        NavigationButton(Icons.Default.Menu, "Task menu", onOpenMenu)
-        NavigationButton(Icons.Default.EditNote, "New task", onNewTask, enabled = canCreate)
-    }
-}
-
-@Composable
-private fun TaskComposer(
-    text: String,
-    enabled: Boolean,
-    canRun: Boolean,
-    running: Boolean,
-    maxLines: Int,
-    attachment: @Composable () -> Unit,
-    onOpenQuickTasks: () -> Unit,
-    onTextChange: (String) -> Unit,
-    onRun: () -> Unit,
-    onStop: () -> Unit,
+private fun ChatHeader(
+    model: String?,
+    canChooseModel: Boolean,
+    onChooseModel: () -> Unit,
+    canCreate: Boolean,
+    onOpenMenu: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onNewTask: () -> Unit,
 ) {
-    val palette = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(McosSpace.md),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        NavigationButton(Icons.Default.Add, "Quick tasks", onOpenQuickTasks)
-        Surface(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(26.dp),
-            border = BorderStroke(1.dp, palette.outlineVariant),
-            color = palette.surface,
-            shadowElevation = 1.dp,
-        ) {
-            Column {
-                attachment()
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 2.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    BasicTextField(
-                        value = text,
-                        onValueChange = onTextChange,
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            .semantics { contentDescription = "Describe a task" },
-                        cursorBrush = SolidColor(palette.primary),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface),
-                        maxLines = maxLines,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { onRun() }),
-                        decorationBox = { field ->
-                            Box(
-                                Modifier.padding(end = McosSpace.xs, top = 12.dp, bottom = 12.dp),
-                                contentAlignment = Alignment.CenterStart,
-                            ) {
-                                if (text.isEmpty()) {
-                                    Text(
-                                        "Describe a task",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = palette.onSurfaceVariant,
-                                    )
-                                }
-                                field()
-                            }
-                        },
-                    )
-                    val canAct = running || canRun
-                    IconButton(
-                        onClick = if (running) onStop else onRun,
-                        enabled = canAct,
-                        colors = IconButtonDefaults.iconButtonColors(
-                            contentColor = palette.onPrimary,
-                            disabledContentColor = palette.outline,
-                        ),
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Box(
-                            Modifier.size(34.dp).background(
-                                if (canAct) palette.primary else palette.surfaceVariant,
-                                CircleShape,
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                if (running) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                                contentDescription = if (running) "Stop" else "Run task",
-                                modifier = Modifier.size(19.dp),
-                            )
-                        }
-                    }
-                }
+    McosToolbar(
+        navigation = {
+            McosToolbarButton(SidebarIcon, stringResource(R.string.chat_open_sidebar), onOpenMenu)
+        },
+        field = {
+            Row(
+                Modifier.clip(CircleShape).clickable(enabled = canChooseModel, onClick = onChooseModel)
+                    .heightIn(min = 48.dp).padding(horizontal = McosSpace.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(McosSpace.xs),
+            ) {
+                Text(
+                    model ?: stringResource(R.string.chat_brand_name),
+                    Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    Icons.Default.KeyboardArrowDown, stringResource(R.string.chat_models), Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        }
-    }
+        },
+        actions = {
+            if (canCreate) {
+                McosToolbarButton(NewChatIcon, stringResource(R.string.workspace_new_chat), onNewTask)
+            } else {
+                McosToolbarButton(Icons.Default.Search, stringResource(R.string.workspace_search), onOpenSearch)
+            }
+        },
+    )
 }

@@ -1,6 +1,7 @@
 package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,9 +26,10 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,20 +44,22 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import com.morainet.mcos.android.demo.McosOutgoingBubble
 import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
+import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.ChatMessage
 import com.morainet.mcos.android.demo.shell.ChatRole
 import kotlinx.coroutines.delay
@@ -116,12 +121,11 @@ internal fun TaskConversation(
             }
         }
         if (showLatest) {
-            FilledTonalButton(
+            FilledTonalIconButton(
                 onClick = { scope.launch { list.animateScrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = McosSpace.md),
             ) {
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null)
-                Text("Latest")
+                Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.chat_latest))
             }
         }
     }
@@ -163,8 +167,8 @@ private fun TaskMessage(
                     bottomStart = McosRadius.xl,
                     bottomEnd = McosRadius.sm,
                 ),
-                color = McosOutgoingBubble,
-                contentColor = Color.White,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Column(horizontalAlignment = Alignment.End) {
                     if (message.imageIds.isNotEmpty()) {
@@ -178,7 +182,7 @@ private fun TaskMessage(
                                 key(id) {
                                     ChatImagePreview(
                                         id, imageStore, size,
-                                        label = "Attached image ${index + 1}",
+                                        label = stringResource(R.string.chat_attached, index + 1),
                                         onOpen = { onOpenImages(message.imageIds, index) },
                                     )
                                 }
@@ -200,17 +204,23 @@ private fun TaskMessage(
             verticalArrangement = Arrangement.spacedBy(McosSpace.xs),
         ) {
             if (showAgentLabel) {
-                Text(
-                    "Agent",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(McosSpace.sm),
+                ) {
+                    HaloMark(Modifier.size(24.dp))
+                    Text(
+                        stringResource(R.string.chat_brand_name),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
             }
             SelectionContainer {
                 MarkdownReply(message.text, canCopyCode = message.useAsContext)
             }
             if (message.useAsContext && message.text.isNotBlank()) {
-                CopyToClipboardButton(message.text, label = "Copy reply")
+                CopyToClipboardButton(message.text, label = stringResource(R.string.chat_copy_reply))
             }
         }
         ChatRole.SYSTEM -> Surface(
@@ -229,7 +239,7 @@ private fun TaskMessage(
                         Text(message.text, style = MaterialTheme.typography.bodySmall)
                     }
                     if (onEditRetry != null) {
-                        TextButton(onClick = onEditRetry) { Text("Edit and retry") }
+                        TextButton(onClick = onEditRetry) { Text(stringResource(R.string.chat_retry)) }
                     }
                 }
             }
@@ -270,25 +280,55 @@ internal fun CopyToClipboardButton(text: String, label: String) {
 @Composable
 private fun TaskResult(result: String) {
     val palette = MaterialTheme.colorScheme
+    val title = result.substringBefore('\n')
+    val details = result.substringAfter('\n', "")
+    var expanded by rememberSaveable(result) { mutableStateOf(false) }
+    val toggle = if (details.isNotBlank()) {
+        Modifier.clickable(
+            role = Role.Button,
+            onClickLabel = stringResource(if (expanded) R.string.chat_result_collapse else R.string.chat_result_expand),
+            onClick = { expanded = !expanded },
+        )
+    } else {
+        Modifier
+    }
+
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(McosRadius.lg),
-        color = palette.primaryContainer,
-        contentColor = palette.onPrimaryContainer,
+        color = palette.surface,
+        contentColor = palette.onSurface,
         border = BorderStroke(1.dp, palette.outlineVariant),
     ) {
-        Row(
-            modifier = Modifier.padding(McosSpace.xl),
-            horizontalArrangement = Arrangement.spacedBy(McosSpace.lg),
-        ) {
-            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = palette.primary)
-            SelectionContainer {
-                Column(verticalArrangement = Arrangement.spacedBy(McosSpace.xs)) {
-                    Text(result.substringBefore('\n'), style = MaterialTheme.typography.titleMedium)
-                    val details = result.substringAfter('\n', "")
-                    if (details.isNotBlank()) {
-                        Text(details, style = MaterialTheme.typography.bodyMedium)
-                    }
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().then(toggle)
+                    .heightIn(min = 48.dp).padding(horizontal = McosSpace.lg, vertical = McosSpace.md),
+                horizontalArrangement = Arrangement.spacedBy(McosSpace.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = palette.tertiary,
+                    modifier = Modifier.size(19.dp))
+                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                if (details.isNotBlank()) {
+                    Icon(
+                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = palette.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            if (expanded) {
+                SelectionContainer {
+                    Text(
+                        details,
+                        modifier = Modifier.padding(
+                            start = McosSpace.lg, end = McosSpace.lg, bottom = McosSpace.lg,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.onSurfaceVariant,
+                    )
                 }
             }
         }

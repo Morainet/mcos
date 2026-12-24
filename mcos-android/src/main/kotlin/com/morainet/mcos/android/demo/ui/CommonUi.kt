@@ -1,6 +1,5 @@
 package com.morainet.mcos.android.demo.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -60,44 +58,13 @@ fun IconBadge(
 }
 
 @Composable
-internal fun NavigationButton(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    enabled: Boolean = true,
-) {
-    val palette = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.size(48.dp),
-        shape = CircleShape,
-        color = palette.surface,
-        contentColor = if (enabled) palette.primary else palette.outline,
-        border = BorderStroke(1.dp, palette.outlineVariant),
-        shadowElevation = 1.dp,
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-fun PageHeader(title: String, description: String? = null) {
-    Column(
-        Modifier.fillMaxWidth().padding(start = 4.dp, top = McosSpace.lg, bottom = McosSpace.xl),
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineLarge)
-        if (description != null) {
-            Spacer(Modifier.height(McosSpace.xs))
-            Text(
-                description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
+internal fun PageDescription(description: String) {
+    Text(
+        description,
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = McosSpace.md, bottom = McosSpace.xl),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable
