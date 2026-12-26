@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:networkSecurityConfig="@xml/mcos_debug_network">
         <activity
             android:name=".records.RecordExportActivity"
             android:exported="true"

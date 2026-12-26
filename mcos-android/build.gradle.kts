@@ -79,6 +79,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.commonmark.core)
     implementation(libs.commonmark.tables)
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Full Material icon set (PhotoCamera / QrCodeScanner / AutoAwesome …) — BOM-managed.
     implementation(libs.compose.icons.extended)
 

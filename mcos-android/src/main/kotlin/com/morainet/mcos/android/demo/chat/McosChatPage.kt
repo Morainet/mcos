@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -43,8 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,9 +56,12 @@ import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.AgentProgress
+import com.morainet.mcos.android.demo.shell.ChatMessage
+import com.morainet.mcos.android.demo.shell.ChatRole
 import com.morainet.mcos.android.demo.shell.MAX_CHAT_IMAGES_PER_MESSAGE
 import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
+import com.morainet.mcos.android.demo.shell.memoryCommand
 import com.morainet.mcos.android.demo.ui.McosToolbar
 import com.morainet.mcos.android.demo.ui.McosToolbarButton
 
@@ -68,15 +75,35 @@ internal fun AgentPage(
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
     onConnectModel: () -> Unit,
+    onRunSample: () -> Unit,
 ) {
-    val canStart = canSwitch && ui.taskResumeAtMs == null
-    val canRun = canStart && (ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty())
-    val remainingImageSlots = MAX_CHAT_IMAGES_PER_MESSAGE - ui.draftImageIds.size
-    val inlineProgress = when (ui.agentProgress) {
-        AgentProgress.WAITING_FOR_MODEL, AgentProgress.SLOW_MODEL_RESPONSE ->
-            ui.agentProgress.label.takeIf { ui.transcript.isNotEmpty() }
-        else -> null
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused, ui.tasksReady, ui.selectedVendor, ui.nlText.isNotBlank()) {
+        if (focused && ui.tasksReady) vm.prepareLocalModel()
     }
+    val canStart = canSwitch && ui.taskResumeAtMs == null
+    val canRun = canStart && (ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty() || ui.document != null)
+    val context = LocalContext.current.applicationContext
+    val documentQuestion = stringResource(R.string.doc_default)
+    var memories by remember { mutableStateOf(false) }
+    var pendingNote by remember { mutableStateOf<String?>(null) }
+    var documentTask by rememberSaveable { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val task = documentTask
+        documentTask = null
+        if (uri != null && task != null) {
+            vm.attachDocument(task, context.getString(R.string.doc_invalid)) { readDocument(context, uri) }
+        }
+    }
+    val remainingImageSlots = MAX_CHAT_IMAGES_PER_MESSAGE - ui.draftImageIds.size
+    val showingToolProgress = ui.agentWorking && ui.transcript.any { message ->
+        message.toolCalls.any { it.status.active }
+    }
+    val activity = ui.replyActivity
+    val liveMessage = ui.streamingReply ?: activity?.let { ChatMessage(it.id, ChatRole.AGENT, "") }
+    val progress = ui.agentProgress?.labelRes?.takeUnless {
+        showingToolProgress || liveMessage != null
+    }?.let { stringResource(it) }
     var quickTasksOpen by rememberSaveable { mutableStateOf(false) }
     var imagePickerTaskId by rememberSaveable { mutableStateOf<String?>(null) }
     val imagePicker = rememberLauncherForActivityResult(ChatImagesPicker) { uris ->
@@ -95,7 +122,12 @@ internal fun AgentPage(
     val submit: () -> Unit = {
         if (canRun) {
             focus.clearFocus()
-            if (ui.selectedVendor.usable) vm.agentTurn() else onConnectModel()
+            val note = if (ui.document == null && ui.draftImageIds.isEmpty()) memoryCommand(ui.nlText) else null
+            when {
+                note != null -> pendingNote = note
+                ui.selectedVendor.usable -> vm.agentTurn(documentQuestion)
+                else -> onConnectModel()
+            }
         }
     }
 
@@ -112,7 +144,7 @@ internal fun AgentPage(
                         modelPickerOpen = true
                     },
                     canCreate = canSwitch &&
-                        (ui.transcript.isNotEmpty() || ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty()),
+                        (ui.document != null || ui.transcript.isNotEmpty() || ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty()),
                     onOpenSearch = {
                         focus.clearFocus()
                         onOpenSearch()
@@ -142,7 +174,7 @@ internal fun AgentPage(
                         AgentWelcome(
                             availableHeight = maxHeight,
                             showPrompts = !keyboardVisible && ui.nlText.isEmpty() &&
-                                ui.draftImageIds.isEmpty() && canStart,
+                                ui.draftImageIds.isEmpty() && ui.document == null && canStart,
                             onPrompt = {
                                 vm.onNlTextChange(it)
                                 editor.requestFocus()
@@ -153,9 +185,9 @@ internal fun AgentPage(
             } else {
                 key(ui.activeTaskId) {
                     TaskConversation(
-                        messages = ui.transcript + listOfNotNull(ui.streamingReply),
-                        outcome = ui.lastAgentOutcome,
-                        inlineProgress = inlineProgress,
+                        messages = ui.transcript + listOfNotNull(liveMessage),
+                        activity = activity,
+                        slow = ui.agentProgress == AgentProgress.SLOW_MODEL_RESPONSE,
                         canRestoreRequest = canStart && ui.nlText.isEmpty() && ui.draftImageIds.isEmpty(),
                         onRestoreRequest = vm::restoreRequestForEditing,
                         imageStore = imageStore,
@@ -164,50 +196,91 @@ internal fun AgentPage(
                     )
                 }
             }
-            if (inlineProgress == null) {
-                val progress = ui.agentProgress?.label
-                if (progress != null) {
-                    TaskProgress(progress)
-                } else if (!ui.agentWorking && ui.taskResumeAtMs != null) {
-                    TaskProgress(stringResource(R.string.chat_waiting), spinning = false)
+            if (progress != null) {
+                TaskProgress(progress, spinning = ui.agentProgress != AgentProgress.AWAITING_APPROVAL)
+            } else if (!ui.agentWorking && ui.taskResumeAtMs != null) {
+                TaskProgress(stringResource(R.string.chat_waiting), spinning = false)
+            }
+            Box(Modifier.fillMaxWidth()) {
+                TaskComposer(
+                    taskId = ui.activeTaskId,
+                    text = ui.nlText,
+                    enabled = ui.tasksReady,
+                    canRun = canRun,
+                    running = ui.agentWorking,
+                    compact = compact,
+                    editor = editor,
+                    attachment = {
+                        ui.document?.let {
+                            DocumentChip(it, canSwitch, vm::removeDocument,
+                                suggest = if (canStart && ui.nlText.isBlank()) vm::onNlTextChange else null)
+                        }
+                        if (ui.preparingDocument) {
+                            Text(stringResource(R.string.doc_progress), Modifier.padding(McosSpace.md))
+                        }
+                        DraftImageStrip(
+                            imageIds = ui.draftImageIds,
+                            imageStore = imageStore,
+                            compact = compact,
+                            enabled = canSwitch,
+                            onRemove = vm::removeChatImage,
+                            onOpen = { openImagePreview(ui.draftImageIds, it) },
+                        )
+                        val status = if (ui.preparingImage) stringResource(R.string.chat_preparing) else ui.imageError
+                        if (status != null) {
+                            Text(
+                                status,
+                                modifier = Modifier.padding(McosSpace.sm),
+                                color = if (ui.imageError == null) MaterialTheme.colorScheme.onSurfaceVariant
+                                else MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    },
+                    onOpenQuickTasks = {
+                        focus.clearFocus()
+                        quickTasksOpen = true
+                    },
+                    onTextChange = vm::onNlTextChange,
+                    onRun = submit,
+                    onStop = vm::cancelAgentTurn,
+                )
+                if (quickTasksOpen) {
+                    val goal = stringResource(R.string.reply_preview_goal)
+                    val chinese = LocalConfiguration.current.locales[0].language == "zh"
+                    QuickTaskMenu(
+                        onStreamPreview = streamPreview?.let { create ->
+                            {
+                                quickTasksOpen = false
+                                vm.previewStream(goal, create(chinese))
+                            }
+                        },
+                        canRunSample = canStart,
+                        canAttachImage = canStart && remainingImageSlots > 0 && ui.document == null,
+                        canAttachDocument = canStart && ui.draftImageIds.isEmpty() && ui.document == null,
+                        onMemory = { quickTasksOpen = false; memories = true },
+                        onDocument = {
+                            quickTasksOpen = false
+                            documentTask = ui.activeTaskId
+                            picker.launch(arrayOf(
+                                "application/pdf", "text/*", "application/json",
+                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            ))
+                        },
+                        onDismiss = { quickTasksOpen = false },
+                        onAttachImage = {
+                            quickTasksOpen = false
+                            imagePickerTaskId = ui.activeTaskId
+                            imagePicker.launch(remainingImageSlots)
+                        },
+                        onRunSample = {
+                            quickTasksOpen = false
+                            onRunSample()
+                        },
+                    )
                 }
             }
-            TaskComposer(
-                taskId = ui.activeTaskId,
-                text = ui.nlText,
-                enabled = ui.tasksReady,
-                canRun = canRun,
-                running = ui.agentWorking,
-                compact = compact,
-                editor = editor,
-                attachment = {
-                    DraftImageStrip(
-                        imageIds = ui.draftImageIds,
-                        imageStore = imageStore,
-                        compact = compact,
-                        enabled = canSwitch,
-                        onRemove = vm::removeChatImage,
-                        onOpen = { openImagePreview(ui.draftImageIds, it) },
-                    )
-                    val status = if (ui.preparingImage) stringResource(R.string.chat_preparing) else ui.imageError
-                    if (status != null) {
-                        Text(
-                            status,
-                            modifier = Modifier.padding(McosSpace.sm),
-                            color = if (ui.imageError == null) MaterialTheme.colorScheme.onSurfaceVariant
-                            else MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                },
-                onOpenQuickTasks = {
-                    focus.clearFocus()
-                    quickTasksOpen = true
-                },
-                onTextChange = vm::onNlTextChange,
-                onRun = submit,
-                onStop = vm::cancelAgentTurn,
-            )
         }
     }
     if (modelPickerOpen && canChooseModel) {
@@ -225,22 +298,14 @@ internal fun AgentPage(
             },
         )
     }
-    if (quickTasksOpen) {
-        QuickTasksSheet(
-            canRunSample = canStart,
-            canAttachImage = canStart && remainingImageSlots > 0,
-            onDismiss = { quickTasksOpen = false },
-            onAttachImage = {
-                quickTasksOpen = false
-                imagePickerTaskId = ui.activeTaskId
-                imagePicker.launch(remainingImageSlots)
-            },
-            onRunSample = {
-                quickTasksOpen = false
-                vm.runInspectionTask()
-            },
-        )
+    if (memories) MemoriesSheet(ui.notes, ui.useNotes, vm::updateNotes) { memories = false }
+    pendingNote?.let { note ->
+        NoteEditor(ui.notes, "", note, { pendingNote = null }) {
+            vm.confirmMemory(it, context.getString(R.string.notes_saved))
+            pendingNote = null
+        }
     }
+
 }
 
 private object ChatImagesPicker : ActivityResultContract<Int, List<Uri>>() {

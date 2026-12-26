@@ -581,6 +581,14 @@ class SystemPluginTest {
         assertEquals(87, value["percent"]!!.jsonPrimitive.int)
         assertEquals(true, value["charging"]!!.jsonPrimitive.boolean)
         assertEquals(30, value["temperatureC"]!!.jsonPrimitive.int)
+        assertFalse("chargeStatus" in value)
+        for (status in listOf(BatteryChargeStatus.FULLY_CHARGED, BatteryChargeStatus.CHARGING)) {
+            svc.fakeDeviceInfo.batteryInfo = BatteryInfo(100, status, 28)
+            val reading = handler.invoke(execCtx("sys.device.battery", JsonObject(emptyMap()))) as CommandResult.Ok
+            val fields = reading.value!!.jsonObject
+            assertEquals(status.name, fields["chargeStatus"]!!.jsonPrimitive.content)
+            assertEquals(status == BatteryChargeStatus.CHARGING, fields["charging"]!!.jsonPrimitive.boolean)
+        }
         capablePlugin.onUnload()
         Unit
     }
@@ -628,6 +636,7 @@ class SystemPluginTest {
         val result = handler.invoke(execCtx("sys.device.volume", JsonObject(emptyMap())))
 
         val value = (result as CommandResult.Ok).value!!.jsonObject
+        assertEquals("%", value["unit"]!!.jsonPrimitive.content)
         assertEquals(40, value["music"]!!.jsonPrimitive.int)
         assertEquals(60, value["ring"]!!.jsonPrimitive.int)
         assertEquals(80, value["alarm"]!!.jsonPrimitive.int)

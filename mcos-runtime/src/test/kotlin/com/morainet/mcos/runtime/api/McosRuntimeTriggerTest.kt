@@ -28,6 +28,7 @@ import com.morainet.mcos.sdk.PluginManifest
 import com.morainet.mcos.sdk.ProviderInfo
 import com.morainet.mcos.sdk.SideEffectClass
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -292,10 +293,12 @@ class McosRuntimeTriggerTest {
             WorkflowSpec(trigger = null, step = WorkflowStep.Command("plain.cmd")),
         )
 
-        runtime.execute(
+        val handle = runtime.execute(
             ExecuteRequest(source = Source.CLI, payload = Payload.WorkflowRef("plain"))
         )
-        awaitTrue { invocations.isNotEmpty() }
+        // Handler entry precedes the audit append. Wait for the run before flushing the writer.
+        val terminal = withTimeout(5_000) { runtime.observe(handle.runId).last() }
+        assertIs<RuntimeEvent.RunSucceeded>(terminal)
         assertEquals(1, invocations.size)
 
         // Manual runs keep their CLI audit source (08 §14) — the EVENT label

@@ -74,6 +74,9 @@ import com.morainet.mcos.sdk.EventPublisher
 import com.morainet.mcos.sdk.HostServices
 import com.morainet.mcos.sdk.SideEffectClass
 import com.morainet.mcos.sdk.MemoryFacade
+import com.morainet.mcos.sdk.LogLevel
+import com.morainet.mcos.sdk.ProgressEmitter
+import kotlin.time.TimeSource
 // EventTriggerManager / ScheduleTriggerManager / Trigger / WorkflowSpec moved
 // into TriggerCoordinator; the facade only references TriggerArmResult now.
 import kotlinx.coroutines.*
@@ -302,7 +305,13 @@ class McosRuntime internal constructor(
      * are auto-run yet still rate-limited, egress-checked (n/a for reads)
      * and audited exactly like any other invoke.
      */
-    override suspend fun executeProbe(steps: List<Command>): List<CommandResult> {
+    override suspend fun executeProbe(steps: List<Command>): List<CommandResult> = executeProbe(steps, null)
+
+    /** Report the progress of each read only after the entire batch has passed preflight. */
+    suspend fun executeProbe(
+        steps: List<Command>,
+        observeStep: (suspend (RuntimeEvent) -> Unit)?,
+    ): List<CommandResult> {
         // Pre-flight: every step must resolve to a `read`-class command.
         for (step in steps) {
             val resolved = registry.resolve(step.id)
@@ -326,7 +335,37 @@ class McosRuntime internal constructor(
                 )
             }
         }
-        return executor.executeSequence(steps, source = AGENT_PROBE_AUDIT_SOURCE)
+        if (observeStep == null) return executor.executeSequence(steps, source = AGENT_PROBE_AUDIT_SOURCE)
+        val runId = UUID.randomUUID().toString()
+        val results = mutableListOf<CommandResult>()
+        for ((index, cmd) in steps.withIndex()) {
+            observeStep(RuntimeEvent.StepStarted(runId, index, cmd.id))
+            val start = TimeSource.Monotonic.markNow()
+            val result = executor.execute(
+                cmd.id, cmd.args, source = AGENT_PROBE_AUDIT_SOURCE,
+                progress = stepProgress(runId, observeStep),
+            )
+            results += result
+            if (result is CommandResult.Err) {
+                observeStep(RuntimeEvent.StepFailed(runId, index, cmd.id, result.code))
+                break
+            }
+            observeStep(RuntimeEvent.StepSucceeded(runId, index, cmd.id, start.elapsedNow().inWholeMilliseconds))
+        }
+        return results
+    }
+
+    // Plugin text is untrusted and may contain private data. Only pass numeric progress to the host.
+    private fun stepProgress(runId: String, publish: suspend (RuntimeEvent) -> Unit) = object : ProgressEmitter {
+        private var last: Int? = null
+
+        override suspend fun progress(percent: Int?, message: String?) {
+            if (percent == null || percent !in 0..100 || percent == last) return
+            last = percent
+            publish(RuntimeEvent.Progress(runId, percent, null))
+        }
+
+        override suspend fun log(level: LogLevel, message: String) = Unit
     }
 
     /**
@@ -687,7 +726,8 @@ class McosRuntime internal constructor(
             eventBus.publish(runId, RuntimeEvent.StepStarted(runId, index, cmd.id))
 
             val stepStart = System.currentTimeMillis()
-            val result = executor.execute(cmd.id, cmd.args, source = source)
+            val progress = stepProgress(runId) { eventBus.publish(runId, it) }
+            val result = executor.execute(cmd.id, cmd.args, progress = progress, source = source)
 
             val stepDuration = System.currentTimeMillis() - stepStart
             when (result) {
@@ -708,7 +748,11 @@ class McosRuntime internal constructor(
                                 // Retry exactly this command with a signed, run-scoped
                                 // AuthStamp so the permission kernel is bypassed for
                                 // the confirmed command only (08-security.md §5.2).
-                                when (val retry = executor.execute(cmd.id, cmd.args, auth = confirmations.mintAuthStamp(runId, cmd), source = source)) {
+                                val retry = executor.execute(
+                                    cmd.id, cmd.args, auth = confirmations.mintAuthStamp(runId, cmd),
+                                    progress = progress, source = source,
+                                )
+                                when (retry) {
                                     is CommandResult.Ok -> {
                                         val retryDuration = System.currentTimeMillis() - stepStart
                                         eventBus.publish(

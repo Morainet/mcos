@@ -1,5 +1,6 @@
 package com.morainet.mcos.android.demo.shell
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.morainet.mcos.android.AppDeps
@@ -12,6 +13,7 @@ import com.morainet.mcos.android.McpServerBridge
 import com.morainet.mcos.android.McpServerController
 import com.morainet.mcos.android.McpServerRecord
 import com.morainet.mcos.android.SkippedBridgedTool
+import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.device.AdbInspectionPlugin
 import com.morainet.mcos.android.demo.records.InspectionTask
 import com.morainet.mcos.android.demo.settings.LlmVendor
@@ -38,6 +40,8 @@ import com.morainet.mcos.llm.LlmProbePolicy
 import com.morainet.mcos.llm.LlmProviderRegistry
 import com.morainet.mcos.llm.LlmResponse
 import com.morainet.mcos.llm.McosAgent
+import com.morainet.mcos.llm.ModelStreamActivity
+import com.morainet.mcos.llm.StreamingLlmHttpTransport
 import com.morainet.mcos.llm.OpenAiLlmProvider
 import com.morainet.mcos.llm.PromptInjectionDetector
 import com.morainet.mcos.llm.ProviderHealth
@@ -139,6 +143,7 @@ data class McosUiState(
     /** Typed conversation transcript — the chat page's primary view (presentation only). */
     val transcript: List<ChatMessage> = emptyList(),
     val streamingReply: ChatMessage? = null,
+    val replyActivity: ReplyActivity? = null,
     val tasksReady: Boolean = false,
     val activeTaskId: String = FIRST_TASK_ID,
     val taskHistory: List<TaskHistoryEntry> = emptyList(),
@@ -148,6 +153,10 @@ data class McosUiState(
     val taskResumeAtMs: Long? = null,
     val draftImageIds: List<String> = emptyList(),
     val preparingImage: Boolean = false,
+    val preparingDocument: Boolean = false,
+    val document: ChatDocument? = null,
+    val notes: List<String> = emptyList(),
+    val useNotes: Boolean = true,
     val imageError: String? = null,
 ) {
     val agentWorking: Boolean get() = agentProgress != null
@@ -157,19 +166,37 @@ data class McosUiState(
         get() = vendors.firstOrNull { it.vendor.id == selectedVendorId } ?: vendors.first()
 }
 
-enum class AgentProgress(val label: String?) {
-    WAITING_FOR_MODEL("Waiting for a reply…"),
-    SLOW_MODEL_RESPONSE("The model is taking longer than usual…"),
+enum class AgentProgress(@StringRes val labelRes: Int?) {
+    WAITING_FOR_MODEL(R.string.progress_waiting),
+    SLOW_MODEL_RESPONSE(R.string.progress_slow),
     STREAMING_REPLY(null),
-    UPDATING_PLAN("Updating the plan"),
-    RUNNING_TASK("Running the task"),
-    FINDING_INSPECTION("Looking up completed inspections"),
-    PREPARING_EXPORT("Preparing export"),
-    AWAITING_APPROVAL("Waiting for your approval"),
-    VERIFYING_RESULT("Checking the result"),
-    FINISHING_ACTION("Finishing the action"),
-    RESUMING_TASK("Resuming the task"),
+    UPDATING_PLAN(R.string.progress_planning),
+    RUNNING_TASK(R.string.progress_running),
+    FINDING_INSPECTION(R.string.progress_finding),
+    PREPARING_EXPORT(R.string.progress_preparing),
+    AWAITING_APPROVAL(R.string.progress_approval),
+    VERIFYING_RESULT(R.string.progress_checking),
+    FINISHING_ACTION(R.string.progress_finishing),
+    RESUMING_TASK(R.string.progress_resuming),
 }
+
+enum class ChatMessageKind { TEXT, PLAN, RESULT, TOOLS }
+
+internal data class ReplyFeedback(
+    val stopped: String = "Task stopped",
+    val streamInterrupted: String = "The model response was interrupted.",
+    val unreachable: String = "Couldn’t reach the model. Check your connection and model endpoint.",
+    val timeout: String = "The model took too long to respond.",
+    val deadline: String = "The request took too long.",
+    val empty: String = "The model returned an empty response.",
+)
+
+internal data class InspectionLabels(
+    val request: String = InspectionTask.TITLE,
+    val found: String = "Found completed inspection %1\$s.",
+    val verified: String = "Export verified",
+    val cancelled: String = "Export cancelled",
+)
 
 /** Speaker of one transcript entry — drives bubble styling in the chat view. */
 enum class ChatRole { USER, AGENT, SYSTEM }
@@ -182,6 +209,10 @@ data class ChatMessage(
     val useAsContext: Boolean = role == ChatRole.USER,
     val retryOfUserMessageId: Long? = null,
     val imageIds: List<String> = emptyList(),
+    val kind: ChatMessageKind = ChatMessageKind.TEXT,
+    val toolCalls: List<ToolCall> = emptyList(),
+    val replyInfo: ReplyInfo? = null,
+    val documentName: String? = null,
 )
 
 data class TaskHistoryEntry(
@@ -274,6 +305,7 @@ class McosViewModel : ViewModel() {
     val events: StateFlow<List<String>> = _events.asStateFlow()
 
     private var deps: AppDeps? = null
+    private var feedback = ReplyFeedback()
     private var persistedKeyLoaded = false
     private var taskWorkspace = TaskWorkspace()
     private val taskSnapshots = MutableStateFlow<TaskWorkspace?>(null)
@@ -306,6 +338,15 @@ class McosViewModel : ViewModel() {
         checkNotNull(mcpController) { "attach(deps) must be called before using the view model" }
 
     private val llmRegistry = LlmProviderRegistry()
+    private val warmup = OllamaWarmup()
+
+    internal fun prepareLocalModel() {
+        val state = _uiState.value
+        if (!state.tasksReady || state.isExecuting || state.probing || state.agentWorking) return
+        val model = LocalModel.from(state.selectedVendor) ?: return
+        viewModelScope.launch { warmup.prepare(model) }
+    }
+
     private var probeDebounce: Job? = null
     private var previewJob: Job? = null
 
@@ -315,7 +356,13 @@ class McosViewModel : ViewModel() {
     /** Bind the activity-scoped dependencies; call from every onCreate. */
     fun attach(deps: AppDeps) = attach(deps) { null }
 
-    internal fun attach(deps: AppDeps, readChatImage: suspend (String) -> ByteArray?) {
+    internal fun attach(
+        deps: AppDeps,
+        interruptedMessage: String = "Task interrupted. Review the last result before running it again.",
+        feedback: ReplyFeedback = ReplyFeedback(),
+        readChatImage: suspend (String) -> ByteArray?,
+    ) {
+        this.feedback = feedback
         this.deps = deps
         this.readChatImage = readChatImage
         mcpController = McpServerController(
@@ -338,14 +385,18 @@ class McosViewModel : ViewModel() {
             viewModelScope.launch {
                 restoreVendors(deps.secureStore)
                 restoreSkills()
-                restoreTaskWorkspace(TaskWorkspaceStore(deps.secureStore), sessions)
+                restoreTaskWorkspace(TaskWorkspaceStore(deps.secureStore), sessions, interruptedMessage)
                 restoreMcpServers()
                 scheduleActiveTaskResume()
             }
         }
     }
 
-    private suspend fun restoreTaskWorkspace(store: TaskWorkspaceStore, sessions: AgentSessionStore) {
+    private suspend fun restoreTaskWorkspace(
+        store: TaskWorkspaceStore,
+        sessions: AgentSessionStore,
+        interruptedMessage: String,
+    ) {
         try {
             val (saved, suspendedIds) = withContext(Dispatchers.IO) { store.load() to sessions.restore().toSet() }
             val base = saved ?: TaskWorkspace()
@@ -358,10 +409,10 @@ class McosViewModel : ViewModel() {
                 }
                 val interrupted = (task.unfinished || task.resumeAtMs != null) && resumeAt == null
                 if (interrupted) {
-                    val message = "Task interrupted. Review the last result before running it again."
                     task.copy(
-                        messages = (task.messages + ChatMessage(nextMsgId++, ChatRole.SYSTEM, message)).takeLast(MAX_LOG_LINES),
-                        outcome = message, resumeAtMs = null, unfinished = false,
+                        messages = (task.messages + ChatMessage(nextMsgId++, ChatRole.SYSTEM, interruptedMessage))
+                            .takeLast(MAX_LOG_LINES),
+                        outcome = interruptedMessage, resumeAtMs = null, unfinished = false,
                     )
                 } else {
                     task.copy(resumeAtMs = resumeAt, unfinished = false)
@@ -437,8 +488,11 @@ class McosViewModel : ViewModel() {
         useAsContext: Boolean = role == ChatRole.USER,
         retryOfUserMessageId: Long? = null,
         imageIds: List<String> = emptyList(),
+        kind: ChatMessageKind = ChatMessageKind.TEXT,
+        toolCalls: List<ToolCall> = emptyList(),
+        documentName: String? = null,
     ): Long {
-        val message = ChatMessage(nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageIds)
+        val message = ChatMessage(nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageIds, kind, toolCalls, documentName = documentName)
         _uiState.update { st ->
             st.copy(transcript = (st.transcript + message).takeLast(MAX_LOG_LINES))
         }
@@ -448,19 +502,28 @@ class McosViewModel : ViewModel() {
 
     private fun finishReply(text: String, useAsContext: Boolean = true) {
         _uiState.update { state ->
-            val message = state.streamingReply?.copy(text = text, useAsContext = useAsContext)
-                ?: ChatMessage(nextMsgId++, ChatRole.AGENT, text, useAsContext)
+            val activity = state.replyActivity
+            val info = activity?.info?.takeIf { useAsContext }?.copy(totalMs = activity.elapsedMs())
+            val message = ChatMessage(
+                id = state.streamingReply?.id ?: activity?.id ?: nextMsgId++,
+                role = ChatRole.AGENT,
+                text = text,
+                useAsContext = useAsContext && info?.preview != true,
+                replyInfo = info,
+                documentName = state.document?.name,
+            )
             state.copy(
                 transcript = (state.transcript + message).takeLast(MAX_LOG_LINES),
-                streamingReply = null,
+                streamingReply = null, replyActivity = null,
             )
         }
         rememberActiveTask()
     }
 
-    private fun List<ChatMessage>.dialogueHistory(): List<LlmChatMessage> {
+    private fun List<ChatMessage>.dialogueHistory(document: ChatDocument? = null): List<LlmChatMessage> {
         val interruptedRequestIds = mapNotNull { it.retryOfUserMessageId }.toSet()
         return mapNotNull { message ->
+            if (message.documentName != document?.name || (document != null && message.id < document.historyFromId)) return@mapNotNull null
             if (!message.useAsContext || message.id in interruptedRequestIds) return@mapNotNull null
             when (message.role) {
                 ChatRole.USER -> LlmChatMessage("user", message.text)
@@ -473,7 +536,7 @@ class McosViewModel : ViewModel() {
     private var nextMsgId = 0L
 
     private fun taskCanSwitch(): Boolean = _uiState.value.let {
-        it.tasksReady && !it.isExecuting && !it.preparingImage &&
+        it.tasksReady && !it.isExecuting && !it.preparingImage && !it.preparingDocument &&
             it.pendingAgentPlan == null && it.pendingConfirmation == null
     }
 
@@ -527,6 +590,7 @@ class McosViewModel : ViewModel() {
             title = title, draft = state.nlText, messages = state.transcript, outcome = state.lastAgentOutcome,
             resumeAtMs = state.taskResumeAtMs, unfinished = state.agentWorking || state.pendingAgentPlan != null,
             draftImageIds = state.draftImageIds,
+            document = state.document,
         )
         if (current == previous) return
         taskWorkspace = taskWorkspace.withTask(current)
@@ -539,7 +603,7 @@ class McosViewModel : ViewModel() {
                 task.id,
                 task.title.ifBlank {
                     task.draft.trim().lineSequence().first().take(TASK_TITLE_LIMIT)
-                        .ifBlank { if (task.draftImageIds.isNotEmpty()) "Image draft" else "Untitled task" }
+                        .ifBlank { task.document?.name ?: if (task.draftImageIds.isNotEmpty()) "Image draft" else "Untitled task" }
                 },
                 subtitle = task.outcome?.lineSequence()?.first().orEmpty(),
                 status = when {
@@ -556,13 +620,17 @@ class McosViewModel : ViewModel() {
                 activeTaskId = activeTask.id,
                 nlText = activeTask.draft,
                 draftImageIds = activeTask.draftImageIds,
+                document = activeTask.document,
                 imageError = null,
                 transcript = activeTask.messages,
                 lastAgentOutcome = activeTask.outcome,
                 taskResumeAtMs = activeTask.resumeAtMs,
                 artifacts = emptyList(),
             )
-            current.copy(taskHistory = history, taskSearchMatches = taskSearchResults(history, current.taskSearchQuery))
+            current.copy(
+                taskHistory = history, taskSearchMatches = taskSearchResults(history, current.taskSearchQuery),
+                notes = taskWorkspace.notes, useNotes = taskWorkspace.useNotes,
+            )
         }
         taskSnapshots.value = taskWorkspace
     }
@@ -614,9 +682,52 @@ class McosViewModel : ViewModel() {
         rememberActiveTask()
     }
 
+    internal fun updateNotes(notes: List<String>, enabled: Boolean) {
+        if (!taskCanSwitch() || notes.size > MAX_NOTES ||
+            notes.any { it.isBlank() || it.length > MAX_NOTE_LENGTH }) return
+        taskWorkspace = taskWorkspace.copy(notes = notes.map(String::trim).distinct(), useNotes = enabled)
+        publishTaskWorkspace()
+    }
+
+    internal fun confirmMemory(notes: List<String>, confirmation: String) {
+        if (!taskCanSwitch()) return
+        updateNotes(notes, taskWorkspace.useNotes)
+        onNlTextChange("")
+        say(ChatRole.SYSTEM, confirmation, useAsContext = false)
+    }
+
+    private fun preferences(): String = preferenceContext(taskWorkspace.notes, taskWorkspace.useNotes)
+
+    internal fun attachDocument(taskId: String, issue: String, read: suspend () -> ChatDocument) {
+        val state = _uiState.value
+        if (!taskCanSwitch() || state.activeTaskId != taskId || state.taskResumeAtMs != null ||
+            state.draftImageIds.isNotEmpty() || state.document != null) return
+        _uiState.update { it.copy(preparingDocument = true, imageError = null) }
+        viewModelScope.launch {
+            try {
+                val doc = read()
+                _uiState.update { it.copy(document = doc.copy(historyFromId = nextMsgId)) }
+                rememberActiveTask()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { it.copy(imageError = issue) }
+            } finally {
+                _uiState.update { it.copy(preparingDocument = false) }
+            }
+        }
+    }
+
+    internal fun removeDocument() {
+        if (!taskCanSwitch()) return
+        _uiState.update { it.copy(document = null, imageError = null) }
+        rememberActiveTask()
+    }
+
     internal fun <T> prepareChatImages(taskId: String, sources: List<T>, importImage: suspend (T) -> String) {
         val state = _uiState.value
         if (!taskCanSwitch() || state.activeTaskId != taskId || state.taskResumeAtMs != null) return
+        if (state.document != null) return
         val selected = sources.distinct()
         if (selected.isEmpty()) return
         val remaining = MAX_CHAT_IMAGES_PER_MESSAGE - state.draftImageIds.size
@@ -669,6 +780,7 @@ class McosViewModel : ViewModel() {
         val request = state.transcript.firstOrNull {
             it.id == interruption.retryOfUserMessageId && it.role == ChatRole.USER
         } ?: return
+        if (state.document?.name != request.documentName) return
         _uiState.update { it.copy(nlText = request.text, draftImageIds = request.imageIds) }
         rememberActiveTask()
     }
@@ -1229,6 +1341,9 @@ class McosViewModel : ViewModel() {
     private var agentBridgeKey: String? = null
     private var agentJob: Job? = null
     private var agentRunId: String? = null
+    private var toolTracker: ToolCallTracker? = null
+    private var toolMessageId: Long? = null
+    private var declinedExportRunId: String? = null
     private var agentResumeJob: Job? = null
     // Only a new natural-language turn can restore its request for editing, before it starts device work.
     private var editableRequestId: Long? = null
@@ -1247,27 +1362,40 @@ class McosViewModel : ViewModel() {
     internal var agentBridgeOverride: AgentBridge? = null
 
     /** Start an Agent turn for the current NL input (probe → replan loop). */
-    fun agentTurn() {
+    fun agentTurn(documentQuestion: String = "Summarize this document.") {
         val s = _uiState.value
         val imageIds = s.draftImageIds
-        if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageIds.isEmpty())) return
+        val document = s.document
+        if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageIds.isEmpty() && document == null)) return
 
         val config = selectedLlmConfig()
-        if (config == null && (imageIds.isNotEmpty() || agentBridgeOverride == null)) {
+        if (config == null && (document != null || imageIds.isNotEmpty() || agentBridgeOverride == null)) {
             say(ChatRole.SYSTEM, "Connect a model in Settings to run your own tasks.")
             return
         }
 
         val goal = s.nlText.trim().ifBlank {
-            if (imageIds.size == 1) "Describe this image." else "Describe these images."
+            if (document != null) documentQuestion else if (imageIds.size == 1) "Describe this image." else "Describe these images."
         }
-        val history = s.transcript.dialogueHistory()
+        val history = s.transcript.dialogueHistory(document)
         _events.value = emptyList()
         _uiState.update {
             it.copy(nlText = "", draftImageIds = emptyList(), imageError = null, lastAgentOutcome = null)
         }
-        val userMessageId = say(ChatRole.USER, goal, imageIds = imageIds)
+        val userMessageId = say(ChatRole.USER, goal, imageIds = imageIds, documentName = document?.name)
         launchAgentWork(AgentProgress.WAITING_FOR_MODEL, requestId = userMessageId) {
+            if (document != null) {
+                val provider = OpenAiLlmProvider(
+                    config = checkNotNull(config), transport = AndroidLlmHttpTransport(), onStreamActivity = ::onModelActivity,
+                )
+                val messages = document.messages(goal, history, preferences())
+                val reply = provider.streamChat(messages) { handleAgentResult(AgentTurnResult.AnswerDelta(it)) }
+                when (reply) {
+                    is LlmResponse.Ok -> handleAgentResult(AgentTurnResult.Answer(reply.content))
+                    is LlmResponse.Err -> handleAgentResult(AgentTurnResult.Refuse(reply.code, "Document request failed."))
+                }
+                return@launchAgentWork
+            }
             if (imageIds.isNotEmpty()) {
                 analyzeChatImages(imageIds, goal, history, checkNotNull(config))
                 return@launchAgentWork
@@ -1278,7 +1406,9 @@ class McosViewModel : ViewModel() {
             bridge.runTurn(s.activeTaskId, goal, history).collect { result ->
                 if (result is AgentTurnResult.PlanReady && !result.needsConfirmation) {
                     editableRequestId = null
-                    _uiState.update { it.copy(streamingReply = null, agentProgress = AgentProgress.RUNNING_TASK) }
+                    _uiState.update {
+                        it.copy(streamingReply = null, replyActivity = null, agentProgress = AgentProgress.RUNNING_TASK)
+                    }
                     readOnlyPlan = true
                 } else {
                     handleAgentResult(result)
@@ -1300,7 +1430,9 @@ class McosViewModel : ViewModel() {
                 return
             }
         }
-        val provider = OpenAiLlmProvider(config = config, transport = AndroidLlmHttpTransport())
+        val provider = OpenAiLlmProvider(
+            config = config, transport = AndroidLlmHttpTransport(), onStreamActivity = ::onModelActivity,
+        )
         when (val reply = provider.streamImageChat(goal, jpegs, history) {
             handleAgentResult(AgentTurnResult.AnswerDelta(it))
         }) {
@@ -1331,11 +1463,11 @@ class McosViewModel : ViewModel() {
     }
 
     /** A first task users can finish before connecting a model. */
-    fun runInspectionTask() {
+    internal fun runInspectionTask(labels: InspectionLabels = InspectionLabels()) {
         val state = _uiState.value
         if (!taskCanSwitch() || state.taskResumeAtMs != null) return
         _uiState.update { it.copy(lastAgentOutcome = null) }
-        say(ChatRole.USER, InspectionTask.TITLE, useAsContext = false)
+        say(ChatRole.USER, labels.request, useAsContext = false)
         launchAgentWork(AgentProgress.FINDING_INSPECTION) {
             loadPlugins()
             val gateway = agentRuntime()
@@ -1343,38 +1475,88 @@ class McosViewModel : ViewModel() {
             if (adbTool?.connected() == true) {
                 val result = gateway.executeProbe(listOf(Command(AdbInspectionPlugin.COMMAND, JsonObject(emptyMap()))))
                 when (val probe = result.singleOrNull()) {
-                    is CommandResult.Ok -> say(ChatRole.AGENT, "Checked the connected phone screen.")
+                    is CommandResult.Ok -> showObservation("Checked the connected phone screen.")
                     is CommandResult.Err -> log("[WARN] ADB observation: ${probe.message}")
                     null -> Unit
                 }
             }
             val recordId = InspectionTask.latestCompleted(gateway)
             _uiState.update { it.copy(inspectionRecordId = recordId, agentProgress = AgentProgress.PREPARING_EXPORT) }
-            say(ChatRole.AGENT, "Found completed inspection $recordId.")
+            showObservation(labels.found.format(recordId))
             val handle = gateway.execute(InspectionTask.request(recordId))
             var artifact: String? = null
             var outcome: AgentTurnResult? = null
             gateway.observe(handle.runId).collect { event ->
                 when (event) {
                     is RuntimeEvent.ArtifactEmitted -> artifact = event.uri
-                    is RuntimeEvent.RunFailed -> outcome = AgentTurnResult.Refuse("EXPORT_FAILED", event.error)
-                    is RuntimeEvent.RunCancelled -> outcome = AgentTurnResult.Declined("Task stopped")
+                    is RuntimeEvent.RunFailed -> {
+                        if (declinedExportRunId == event.runId) {
+                            outcome = AgentTurnResult.Declined(labels.cancelled)
+                        } else {
+                            outcome = AgentTurnResult.Refuse("EXPORT_FAILED", event.error)
+                        }
+                    }
+                    is RuntimeEvent.RunCancelled -> outcome = AgentTurnResult.Declined(feedback.stopped)
                     is RuntimeEvent.RunSucceeded -> {
                         val verified = InspectionTask.verify(recordId, checkNotNull(artifact))
-                        outcome = AgentTurnResult.Done("Export verified\n$verified")
+                        outcome = AgentTurnResult.Done("${labels.verified}\n$verified")
                     }
                     else -> Unit
                 }
             }
-            handleAgentResult(checkNotNull(outcome) { "The export did not report a result." })
+            val result = checkNotNull(outcome) { "The export did not report a result." }
+            handleAgentResult(result, stoppedByUser = declinedExportRunId == handle.runId)
         }
     }
 
-    private fun launchAgentWork(progress: AgentProgress, requestId: Long? = null, work: suspend () -> Unit) {
+    // Keep the same LazyColumn key while a step advances or another tool joins the group.
+    private fun showToolCalls(calls: List<ToolCall>) {
+        val id = toolMessageId
+        if (id == null) {
+            toolMessageId = say(ChatRole.AGENT, "", kind = ChatMessageKind.TOOLS, toolCalls = calls)
+            return
+        }
+        _uiState.update { state ->
+            state.copy(transcript = state.transcript.map { if (it.id == id) it.copy(toolCalls = calls) else it })
+        }
+        // Percent is transient. Avoid rewriting encrypted chat history for every tick.
+        if (calls.none { it.percent != null }) rememberActiveTask()
+    }
+
+    private fun showObservation(text: String) {
+        val id = toolMessageId
+        if (id == null) {
+            say(ChatRole.AGENT, text)
+            return
+        }
+        _uiState.update { state ->
+            state.copy(transcript = state.transcript.map { message ->
+                if (message.id != id) message else message.copy(
+                    text = listOf(message.text, text).filter { it.isNotBlank() }.joinToString("\n"),
+                )
+            })
+        }
+        rememberActiveTask()
+    }
+
+    private fun launchAgentWork(
+        progress: AgentProgress,
+        requestId: Long? = null,
+        preview: Boolean = false,
+        work: suspend () -> Unit,
+    ) {
         editableRequestId = requestId
-        _uiState.update { it.copy(isExecuting = true, agentProgress = progress, artifacts = emptyList()) }
+        val activity = when (progress) {
+            AgentProgress.WAITING_FOR_MODEL, AgentProgress.RESUMING_TASK ->
+                ReplyActivity(nextMsgId++, ReplyInfo(preview = preview))
+            else -> null
+        }
+        _uiState.update {
+            it.copy(isExecuting = true, agentProgress = progress, replyActivity = activity, artifacts = emptyList())
+        }
         rememberActiveTask()
         agentJob = viewModelScope.launch {
+            toolTracker = ToolCallTracker(::showToolCalls)
             val slowReply = if (progress == AgentProgress.WAITING_FOR_MODEL) launch {
                 delay(SLOW_MODEL_RESPONSE_MS)
                 _uiState.update {
@@ -1386,22 +1568,28 @@ class McosViewModel : ViewModel() {
             try {
                 work()
             } catch (cancelled: CancellationException) {
+                toolTracker?.finish(ToolStatus.CANCELLED)
                 handleAgentResult(
-                    AgentTurnResult.Declined("Task stopped"),
+                    AgentTurnResult.Declined(feedback.stopped),
                     stoppedByUser = cancelled is AgentStoppedByUser,
                 )
                 throw cancelled
             } catch (failure: Exception) {
+                toolTracker?.finish(ToolStatus.FAILED)
                 handleAgentResult(AgentTurnResult.Refuse("TASK_FAILED", failure.message ?: "Task failed"))
             } finally {
+                toolTracker?.finish()
+                toolTracker = null
+                toolMessageId = null
                 slowReply?.cancel()
                 agentRunId?.let(runtime()::cancel)
                 agentRunId = null
+                declinedExportRunId = null
                 editableRequestId = null
                 _uiState.update {
                     it.copy(
                         isExecuting = false, agentProgress = null,
-                        streamingReply = null,
+                        streamingReply = null, replyActivity = null,
                         pendingConfirmation = null, inspectionRecordId = null,
                     )
                 }
@@ -1420,10 +1608,19 @@ class McosViewModel : ViewModel() {
 
             override suspend fun executeProbe(steps: List<Command>): List<CommandResult> {
                 editableRequestId = null
-                return kernel.executeProbe(steps)
+                val tracker = toolTracker ?: return kernel.executeProbe(steps)
+                _uiState.update {
+                    it.copy(streamingReply = null, replyActivity = it.replyActivity?.copy(reading = true))
+                }
+                return tracker.probe(steps.map { it.id }) { observe ->
+                    kernel.executeProbe(steps) { event ->
+                        withContext(Dispatchers.Main.immediate) { observe(event) }
+                    }
+                }
             }
 
             override fun observe(runId: String) = kernel.observe(runId).onEach { event ->
+                if (agentRunId == runId) toolTracker?.event(event)
                 log(event.toLogLine(now()))
                 when (event) {
                     is RuntimeEvent.ConfirmationNeeded -> _uiState.update {
@@ -1464,10 +1661,13 @@ class McosViewModel : ViewModel() {
                     config = config,
                     transport = AndroidLlmHttpTransport(),
                     id = vendorId,
+                    onStreamActivity = ::onModelActivity,
                 ),
                 registry = deps().registry,
                 skills = cachedSkills,
                 allowConversationalReplies = true,
+                conversationTools = ConversationTools::select,
+                preferences = ::preferences,
             ),
             runtime = agentRuntime(),
             registry = deps().registry,
@@ -1483,12 +1683,45 @@ class McosViewModel : ViewModel() {
         return bridge
     }
 
+    private fun onModelActivity(event: ModelStreamActivity) {
+        _uiState.update { state ->
+            val current = state.replyActivity ?: return@update state
+            state.copy(replyActivity = current.receive(event))
+        }
+    }
+
+    /** Isolated sample with an in-memory transport. Never borrow a vendor key, history or a live session. */
+    internal fun previewStream(goal: String, transport: StreamingLlmHttpTransport) {
+        if (!taskCanSwitch() || _uiState.value.taskResumeAtMs != null) return
+        newTask()
+        say(ChatRole.USER, goal, useAsContext = false)
+        launchAgentWork(AgentProgress.WAITING_FOR_MODEL, preview = true) {
+            loadPlugins()
+            val preview = McosAgent(
+                planner = LlmPlanner(
+                    provider = OpenAiLlmProvider(
+                        LlmConfig(apiKey = "", model = "preview", endpoint = "local://preview"),
+                        transport, onStreamActivity = ::onModelActivity,
+                    ),
+                    registry = deps().registry,
+                    allowConversationalReplies = true,
+                ),
+                runtime = agentRuntime(),
+                registry = deps().registry,
+                injectionDetector = PromptInjectionDetector(),
+            )
+            preview.runTurn(_uiState.value.activeTaskId, goal).collect { handleAgentResult(it) }
+        }
+    }
+
     /** Surface one streamed Agent state on the console (and dialogs). */
     private fun handleAgentResult(result: AgentTurnResult, stoppedByUser: Boolean = false) {
         if (result is AgentTurnResult.AnswerDelta) {
             _uiState.update { state ->
-                val reply = state.streamingReply ?: ChatMessage(nextMsgId++, ChatRole.AGENT, "")
+                val activity = state.replyActivity?.startedText()
+                val reply = state.streamingReply ?: ChatMessage(activity?.id ?: nextMsgId++, ChatRole.AGENT, "")
                 state.copy(
+                    replyActivity = activity,
                     streamingReply = reply.copy(text = reply.text + result.text),
                     agentProgress = AgentProgress.STREAMING_REPLY,
                 )
@@ -1498,9 +1731,14 @@ class McosViewModel : ViewModel() {
         // Non-terminal progress: log the detail, don't touch the outcome line.
         if (result is AgentTurnResult.Probing) {
             editableRequestId = null
-            _uiState.update { it.copy(agentProgress = AgentProgress.UPDATING_PLAN, streamingReply = null) }
-            say(ChatRole.AGENT, result.observation)
-            log("[${now()}] ⌖ probe: ${result.observation.replace("\n", " | ").take(120)}")
+            _uiState.update {
+                it.copy(
+                    agentProgress = AgentProgress.UPDATING_PLAN, streamingReply = null,
+                    replyActivity = it.replyActivity?.observed(),
+                )
+            }
+            // ToolCallTracker publishes safe per-step readings. Raw observations stay in the agent loop.
+            log("[${now()}] ⌖ probe finished")
             log("[${now()}] ↻ ${result.nextAction}")
             return
         }
@@ -1518,6 +1756,7 @@ class McosViewModel : ViewModel() {
             }
             _uiState.update {
                 it.copy(
+                    replyActivity = it.replyActivity.takeIf { result is AgentTurnResult.Answer },
                     lastAgentOutcome = if (stoppedByUser && result is AgentTurnResult.Declined) {
                         result.reason
                     } else result.headline,
@@ -1532,7 +1771,7 @@ class McosViewModel : ViewModel() {
                 _uiState.update { it.copy(pendingAgentPlan = preview) }
                 log("[${now()}] ${result.headline}")
                 log(preview)
-                say(ChatRole.AGENT, "Staged plan — approve to execute:\n$preview")
+                say(ChatRole.AGENT, preview, kind = ChatMessageKind.PLAN)
             }
             is AgentTurnResult.Clarify -> {
                 log("[${now()}] ? ${result.headline}")
@@ -1542,14 +1781,14 @@ class McosViewModel : ViewModel() {
             is AgentTurnResult.Refuse -> {
                 log("[ERROR] ${result.headline}")
                 val recoveryMessage = when (result.category) {
-                    "QUOTA" -> "The request took too long.".takeIf {
+                    "QUOTA" -> feedback.deadline.takeIf {
                         result.reason == AgentTurnResult.Refuse.WALL_CLOCK_EXCEEDED
                     }
-                    LlmErrorCode.TIMEOUT -> "The model took too long to respond."
+                    LlmErrorCode.TIMEOUT -> feedback.timeout
                     LlmErrorCode.CONNECT_ERROR, LlmErrorCode.NETWORK_ERROR ->
-                        "Couldn’t reach the model. Check your connection and model endpoint."
-                    LlmErrorCode.STREAM_INTERRUPTED -> "The model response was interrupted."
-                    LlmErrorCode.EMPTY_RESPONSE -> "The model returned an empty response."
+                        feedback.unreachable
+                    LlmErrorCode.STREAM_INTERRUPTED -> feedback.streamInterrupted
+                    LlmErrorCode.EMPTY_RESPONSE -> feedback.empty
                     "IMAGE_UNAVAILABLE" -> "An attached image is no longer available. Choose it again to retry."
                     "IMAGE_ANALYSIS_FAILED" -> "Image request failed. Check that the selected model supports images."
                     else -> null
@@ -1567,7 +1806,7 @@ class McosViewModel : ViewModel() {
             }
             is AgentTurnResult.Done -> {
                 log("[${now()}] ✓ ${result.headline}")
-                say(ChatRole.AGENT, "✓ ${result.headline}")
+                say(ChatRole.AGENT, "✓ ${result.headline}", kind = ChatMessageKind.RESULT)
             }
             is AgentTurnResult.Suspended -> {
                 log("[${now()}] ⏸ ${result.headline}")
@@ -1623,7 +1862,12 @@ class McosViewModel : ViewModel() {
      * dismissing the dialog counts as denying.
      */
     fun respondConfirmation(approved: Boolean) {
-        val confirmation = _uiState.value.pendingConfirmation ?: return
+        val state = _uiState.value
+        val confirmation = state.pendingConfirmation ?: return
+        toolTracker?.decision(confirmation, approved)
+        if (!approved && state.inspectionRecordId != null && confirmation.commandId == "record.export") {
+            declinedExportRunId = confirmation.runId
+        }
         _uiState.update {
             val progress = if (it.agentWorking) AgentProgress.FINISHING_ACTION else null
             it.copy(pendingConfirmation = null, agentProgress = progress)

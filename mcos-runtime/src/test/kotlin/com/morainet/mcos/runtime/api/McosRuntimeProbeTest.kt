@@ -12,6 +12,7 @@ import com.morainet.mcos.security.audit.InMemoryAuditLog
 import com.morainet.mcos.security.permission.DefaultPermissionKernel
 import com.morainet.mcos.security.permission.PermissionKernel
 import com.morainet.mcos.sdk.*
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
@@ -200,6 +201,40 @@ class McosRuntimeProbeTest {
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────
+
+    @Test
+    fun `read progress is ordered, scoped and withheld until batch validation`() = runBlocking {
+        var executed = 0
+        registerCommand("probe.status", SideEffectClass.read) {
+            object : CommandHandler {
+                override suspend fun invoke(ctx: ExecutionContext): CommandResult {
+                    executed++
+                    ctx.progress?.progress(30, "private data")
+                    ctx.progress?.progress(30)
+                    ctx.progress?.progress(110)
+                    return CommandResult.Ok(JsonObject(emptyMap()))
+                }
+            }
+        }
+        val events = mutableListOf<RuntimeEvent>()
+        val read = Command("probe.status")
+        runtime.executeProbe(listOf(read, Command("unknown.command"))) { events += it }
+        assertTrue(events.isEmpty())
+        assertEquals(0, executed)
+        val results = runtime.executeProbe(listOf(read, read)) { events += it }
+        assertEquals(2, results.size)
+        assertEquals(2, executed)
+        val runId = (events.first() as RuntimeEvent.StepStarted).runId
+        for (i in 0..1) {
+            assertEquals(RuntimeEvent.StepStarted(runId, i, read.id), events[3 * i])
+            assertEquals(RuntimeEvent.Progress(runId, 30, null), events[3 * i + 1])
+            assertEquals(i, (events[3 * i + 2] as RuntimeEvent.StepSucceeded).stepIndex)
+        }
+        val run = runtime.execute(ExecuteRequest(Source.CHAT, Payload.DslText("probe.status()")))
+        val regular = withTimeout(5000) { runtime.observe(run.runId).toList() }
+        assertEquals(listOf(RuntimeEvent.Progress(run.runId, 30, null)), regular.filterIsInstance<RuntimeEvent.Progress>())
+        assertTrue(regular.last() is RuntimeEvent.RunSucceeded)
+    }
 
     private fun registerCommand(
         id: String,

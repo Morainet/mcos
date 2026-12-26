@@ -3,13 +3,21 @@ package com.morainet.mcos.llm
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Public display events only. A proposed tool is never an execution receipt. */
+sealed interface ModelStreamActivity {
+    data class SummaryDelta(val text: String) : ModelStreamActivity
+    data class PreparingTools(val count: Int) : ModelStreamActivity
+}
+
 /** Collects one Chat Completions choice. Tool arguments stay private until the stream is complete. */
-internal class OpenAiStream {
+internal class OpenAiStream(private val activity: (ModelStreamActivity) -> Unit = {}) {
+    private var summaryLength = 0
     private val text = StringBuilder()
     private val tools = sortedMapOf<Int, ToolFragments>()
     private var finished = false
@@ -19,6 +27,17 @@ internal class OpenAiStream {
     fun receive(choice: JsonObject): String? {
         choice["finish_reason"]?.jsonPrimitive?.contentOrNull?.let { finishReason = it }
         val delta = choice["delta"] as? JsonObject ?: return null
+        // Some Chat Completions adapters expose an explicit display summary. Never mirror
+        // reasoning_content, thought signatures, tool names or incomplete arguments into the chat.
+        val summary = (delta["reasoning_summary"] ?: delta["thought_summary"]) as? JsonPrimitive
+        if (summary?.isString == true && summaryLength < MAX_SUMMARY_CHARS) {
+            val chunk = summary.content.take(MAX_SUMMARY_CHARS - summaryLength)
+            if (chunk.isNotEmpty()) {
+                summaryLength += chunk.length
+                activity(ModelStreamActivity.SummaryDelta(chunk))
+            }
+        }
+        val previousCount = tools.size
         (delta["tool_calls"] as? JsonArray)?.forEach { call ->
             val entry = call.jsonObject
             val index = entry.getValue("index").jsonPrimitive.int
@@ -30,6 +49,7 @@ internal class OpenAiStream {
                 fn["arguments"]?.jsonPrimitive?.contentOrNull?.let(tool.arguments::append)
             }
         }
+        if (tools.size != previousCount) activity(ModelStreamActivity.PreparingTools(tools.size))
         return delta["content"]?.jsonPrimitive?.contentOrNull?.also(text::append)?.takeIf { it.isNotEmpty() }
     }
 
@@ -66,6 +86,7 @@ internal class OpenAiStream {
     }
 
     private companion object {
+        const val MAX_SUMMARY_CHARS = 2048
         const val MAX_STREAM_CHARS = 2 * 1024 * 1024
     }
 }

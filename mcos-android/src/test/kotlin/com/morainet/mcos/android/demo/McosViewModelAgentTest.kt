@@ -4,11 +4,14 @@ import androidx.lifecycle.viewModelScope
 import com.morainet.mcos.android.demo.records.RecordExportPlugin
 import com.morainet.mcos.android.demo.shell.AgentProgress
 import com.morainet.mcos.android.demo.shell.ChatMessage
+import com.morainet.mcos.android.demo.shell.ChatMessageKind
 import com.morainet.mcos.android.demo.shell.ChatRole
 import com.morainet.mcos.android.demo.shell.McosViewModel
+import com.morainet.mcos.android.demo.shell.ReplyInfo
 import com.morainet.mcos.android.demo.shell.SavedTask
 import com.morainet.mcos.android.demo.shell.TaskWorkspace
 import com.morainet.mcos.android.demo.shell.TaskWorkspaceStore
+import com.morainet.mcos.android.demo.shell.ToolStatus
 import com.morainet.mcos.llm.AgentBridge
 import com.morainet.mcos.llm.AgentTurnResult
 import com.morainet.mcos.llm.ChatMessage as LlmChatMessage
@@ -163,6 +166,65 @@ class McosViewModelAgentTest {
     }
 
     @Test
+    fun `result cards survive a follow-up and a check mark in a normal answer is not a task result`() = runBlocking {
+        bridge.turnResults = flowOf(AgentTurnResult.Done("Finished\nReport"))
+        startAgentTurn("Run a task")
+        withTimeout(5_000) { vm.uiState.first { !it.isExecuting && it.lastAgentOutcome != null } }
+        bridge.turnResults = flowOf(AgentTurnResult.Answer("✓ Finished"))
+        startAgentTurn("Repeat the title")
+        withTimeout(5_000) { vm.uiState.first { !it.isExecuting && it.lastAgentOutcome == "✓ Finished" } }
+        val store = TaskWorkspaceStore(secureStore)
+        withTimeout(5_000) {
+            while (store.load()?.tasks?.single()?.messages?.size != 4) delay(20)
+        }
+        val replies = requireNotNull(store.load()).tasks.single().messages.filter { it.role == ChatRole.AGENT }
+        assertEquals(listOf(ChatMessageKind.RESULT, ChatMessageKind.TEXT), replies.map { it.kind })
+        assertFalse(replies.first().useAsContext)
+        assertTrue(replies.last().useAsContext)
+    }
+
+    @Test
+    fun `old workspaces recover only confirmed terminal results`() = runBlocking {
+        val legacy = TestMarketplace.FakeSecureStore()
+        legacy.put("agent_task_workspace", """{
+            "version": 1, "activeId": "main", "tasks": [{
+                "id": "main", "outcome": "Done",
+                "messages": [
+                    {"id": 1, "role": "AGENT", "text": "✓ Done", "useAsContext": true},
+                    {"id": 2, "role": "AGENT", "text": "✓ Done", "useAsContext": false}
+                ]
+            }]
+        }""".trimIndent().encodeToByteArray())
+        val messages = requireNotNull(TaskWorkspaceStore(legacy).load()).tasks.single().messages
+        assertEquals(listOf(ChatMessageKind.TEXT, ChatMessageKind.RESULT), messages.map { it.kind })
+    }
+
+    @Test
+    fun `declining inspection records cancellation and creates no file`() = runBlocking {
+        val directory = Files.createTempDirectory("mcos-deny-").toFile()
+        val deps = TestMarketplace.deps(
+            secureStore = TestMarketplace.FakeSecureStore(),
+            plugins = listOf(RecordExportPlugin(directory)),
+        )
+        try {
+            vm.attach(deps)
+            vm.runInspectionTask()
+            withTimeout(5_000) { vm.uiState.first { it.pendingConfirmation != null } }
+            vm.respondConfirmation(false)
+            val stopped = withTimeout(5_000) { vm.uiState.first { !it.isExecuting } }
+            assertEquals("Export cancelled", stopped.lastAgentOutcome)
+            val trace = stopped.transcript.single { it.kind == ChatMessageKind.TOOLS }
+            assertEquals(listOf(ToolStatus.SUCCEEDED, ToolStatus.DECLINED), trace.toolCalls.map { it.status })
+            assertEquals(ChatRole.SYSTEM, stopped.transcript.last().role)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+            assertNull(stopped.pendingConfirmation)
+        } finally {
+            deps.runtime.shutdown()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `the built-in inspection task asks once then reports a verified file without a model`() = runBlocking {
         val directory = Files.createTempDirectory("mcos-inspection-task-").toFile()
         val deps = TestMarketplace.deps(
@@ -174,11 +236,21 @@ class McosViewModelAgentTest {
             vm.runInspectionTask()
             val waiting = withTimeout(5_000) { vm.uiState.first { it.pendingConfirmation != null } }
             assertEquals("demo-002", waiting.inspectionRecordId)
+            val pending = waiting.transcript.single { it.kind == ChatMessageKind.TOOLS }
+            assertEquals(listOf("record.latest_completed", "record.export"), pending.toolCalls.map { it.commandId })
+            assertEquals(listOf(ToolStatus.SUCCEEDED, ToolStatus.APPROVAL), pending.toolCalls.map { it.status })
+            assertFalse(pending.useAsContext)
+            assertTrue(pending.text.contains("demo-002"))
             assertNull(waiting.pendingAgentPlan)
             assertTrue(directory.listFiles().orEmpty().isEmpty())
 
             vm.respondConfirmation(true)
             val completed = withTimeout(5_000) { vm.uiState.first { !it.isExecuting } }
+            assertEquals(ChatMessageKind.RESULT, completed.transcript.last().kind)
+            val trace = completed.transcript.single { it.kind == ChatMessageKind.TOOLS }
+            assertEquals(pending.id, trace.id)
+            assertEquals(listOf(ToolStatus.SUCCEEDED, ToolStatus.SUCCEEDED), trace.toolCalls.map { it.status })
+            assertTrue(trace.toolCalls.all { it.durationMs != null })
             assertTrue(completed.lastAgentOutcome.orEmpty().contains("Export verified"))
             assertTrue(directory.listFiles().orEmpty().single().readText().startsWith("Record demo-002\n"))
             assertNull(completed.pendingConfirmation)
@@ -355,6 +427,19 @@ class McosViewModelAgentTest {
         assertNull(completed.agentProgress)
         assertEquals(listOf("Write an answer", "A short answer"), completed.transcript.map { it.text })
         assertEquals(streaming.streamingReply?.id, completed.transcript.last().id)
+        assertEquals(streaming.replyActivity?.id, completed.transcript.last().id)
+        assertNull(completed.replyActivity)
+        val info = requireNotNull(completed.transcript.last().replyInfo)
+        assertTrue(requireNotNull(info.firstTextMs) <= requireNotNull(info.totalMs))
+    }
+
+    @Test
+    fun `response metadata persists separately from conversation text`() = runBlocking {
+        val info = ReplyInfo("Public summary", observations = 1, firstTextMs = 234, totalMs = 700)
+        val reply = ChatMessage(12, ChatRole.AGENT, "Answer", useAsContext = true, replyInfo = info)
+        val store = TaskWorkspaceStore(TestMarketplace.FakeSecureStore())
+        store.save(TaskWorkspace("main", listOf(SavedTask("main", messages = listOf(reply)))))
+        assertEquals(reply, store.load()!!.tasks.single().messages.single())
     }
 
     @Test
@@ -578,6 +663,8 @@ class McosViewModelAgentTest {
         vm.resumeAgentTurn(true)
         withTimeout(10_000) { vm.uiState.first { !it.isExecuting } }
 
+        val replies = vm.uiState.value.transcript.filter { it.role == ChatRole.AGENT }
+        assertEquals(listOf(ChatMessageKind.PLAN, ChatMessageKind.RESULT), replies.map { it.kind })
         assertEquals("Allow forwards approval to the bridge", true, bridge.lastApproved)
         assertNull("approval dialog cleared after the decision", vm.uiState.value.pendingAgentPlan)
         assertTrue(

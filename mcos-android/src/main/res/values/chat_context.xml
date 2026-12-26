@@ -1,0 +1,35 @@
+<resources>
+    <string name="dialog_close">Close</string>
+    <string name="doc_attach">Attach file</string>
+    <string name="doc_formats">PDF, DOCX, XLSX or text, up to 8 MB</string>
+    <string name="doc_progress">Reading document…</string>
+    <string name="doc_invalid">Choose a text PDF, DOCX, XLSX or UTF-8 text under 8 MB.</string>
+    <string name="doc_default">Summarize the key points and evidence in this file.</string>
+    <string name="doc_remove">Remove file</string>
+    <string name="doc_preview">File preview</string>
+    <string name="doc_chars">%1$d chars · Shared with the model on send</string>
+    <string name="doc_excerpt">%1$d chars · Only relevant excerpts will be sent</string>
+    <string name="doc_partial">First %1$d chars only · Sending excerpts</string>
+    <string name="notes_title">Manage memories</string>
+    <string name="notes_explain">Only confirmed memories are stored. When enabled, they are sent to the selected model. Never save passwords or keys.</string>
+    <string name="notes_use">Use saved memories</string>
+    <string name="notes_detail">Carry preferences into new chats</string>
+    <string name="notes_new">Add memory</string>
+    <string name="notes_empty">Try “Remember I prefer brief answers”</string>
+    <string name="notes_save">Save</string>
+    <string name="notes_confirm">Save this memory?</string>
+    <string name="notes_delete">Delete memory</string>
+    <string name="notes_edit">Edit memory</string>
+    <string name="notes_cancel">Cancel</string>
+    <string name="notes_limit">Remove a memory to make room. The limit is 12.</string>
+    <string name="notes_saved">Memory saved</string>
+    <string name="notes_duplicate">Already saved</string>
+    <string name="notes_prompt">For example, compare options in tables</string>
+    <string name="notes_remove_confirm">New chats will no longer use this memory. Existing messages will remain.</string>
+    <string name="chat_more_actions">More actions</string>
+    <string name="doc_summary_action">Summarize</string>
+    <string name="doc_points_action">Key points</string>
+    <string name="doc_tasks_action">Find action items</string>
+    <string name="doc_points">Extract the main points and cite the relevant passages.</string>
+    <string name="doc_tasks">List the action items, owners and deadlines. Indicate any missing details.</string>
+</resources>

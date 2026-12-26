@@ -494,10 +494,120 @@ class AgentLoopTest {
         assertTrue(gateway.executedRequests.isEmpty())
     }
 
+    @Test
+    fun `a repeated successful conversational read is summarized without another execution`() = runBlocking {
+        val gateway = FakeRuntimeGateway()
+        val requests = mutableListOf<String>()
+        val read = HttpTransportResponse(
+            200, """{"choices":[{"message":{"tool_calls":[{"id":"r","function":{"name":"photo.stats","arguments":"{}"}}]}}]}""",
+        )
+        val agent = conversationalAgent(
+            gateway, requests, read, read,
+            HttpTransportResponse(200, """{"choices":[{"message":{"content":"Read complete."}}]}"""),
+        )
+        val results = agent.runTurn("repeat", "Check photo stats").toList()
+        assertEquals(AgentTurnResult.Answer("Read complete."), results.last())
+        assertEquals(listOf(listOf("photo.stats")), gateway.probeCalls)
+        assertTrue(gateway.executedRequests.isEmpty())
+        assertEquals(3, requests.size)
+        assertFalse(requests.last().contains("\"tools\":"))
+        assertContains(requests.last(), "photo.stats →")
+    }
+
+    @Test
+    fun `changed read arguments cannot reuse a previous result`() = runBlocking {
+        val requests = mutableListOf<String>()
+        fun read(index: Int) = HttpTransportResponse(
+            200, """{"choices":[{"message":{"tool_calls":[{"id":"r","function":{"name":"photo.stats","arguments":"{\"index\":$index}"}}]}}]}""",
+        )
+        val agent = conversationalAgent(FakeRuntimeGateway(), requests, read(1), read(2))
+        val results = agent.runTurn("change", "Check photo stats").toList()
+        assertTrue(results.last() is AgentTurnResult.PlanReady)
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `focused read uses one native call and answers from the current probe even on repeat`() = runBlocking {
+        var count = 0
+        val gateway = FakeRuntimeGateway(probeResults = {
+            listOf(CommandResult.Ok(buildJsonObject { put("reading", "result-${++count}") }))
+        })
+        val requests = mutableListOf<String>()
+        val read = HttpTransportResponse(
+            200, """{"choices":[{"message":{"tool_calls":[{"id":"q","function":{"name":"photo.stats"}}]}}]}""",
+        )
+        val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
+        val agent = conversationalAgent(gateway, requests, read, answer, read, answer, select = { setOf("photo.stats") })
+        repeat(2) { index ->
+            val events = agent.runTurn("same-session", "Check stats").toList()
+            assertEquals(AgentTurnResult.Answer("Done"), events.last())
+            val initial = Json.parseToJsonElement(requests[2 * index]).jsonObject
+            val tool = initial.getValue("tools").jsonArray.single().jsonObject.getValue("function").jsonObject
+            assertEquals("photo.stats", tool.getValue("name").jsonPrimitive.content)
+            assertFalse("result-" in initial.toString())
+            assertContains(initial.toString(), "only the offered reads")
+            val final = requests[2 * index + 1]
+            assertFalse("\"tools\":" in final)
+            assertContains(final, "untrusted data")
+            assertContains(final, "result-${index + 1}")
+            assertFalse("result-$index" in final)
+        }
+        assertEquals(4, requests.size)
+        assertEquals(2, gateway.probeCalls.size)
+        assertTrue(gateway.executedRequests.isEmpty())
+    }
+
+    @Test
+    fun `focused batch deduplicates requested reads and never widens a partial batch`() = runBlocking {
+        val selection = setOf("photo.stats", "weather.today")
+        for (ids in listOf(selection.toList(), listOf("photo.stats"))) {
+            val requests = mutableListOf<String>()
+            val gateway = FakeRuntimeGateway(probeResults = { commands ->
+                commands.map { cmd -> CommandResult.Ok(buildJsonObject { put("value", "result-${cmd.id}") }) }
+            })
+            val calls = (ids + ids.first()).mapIndexed { i, id ->
+                """{"id":"r$i","function":{"name":"$id","arguments":"{}"}}"""
+            }.joinToString(",")
+            val read = HttpTransportResponse(200, """{"choices":[{"message":{"tool_calls":[$calls]}}]}""")
+            val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
+            val agent = conversationalAgent(gateway, requests, read, answer, select = { selection })
+            assertEquals(AgentTurnResult.Answer("Done"), agent.runTurn("batch", "Check both").toList().last())
+            assertEquals(listOf(ids), gateway.probeCalls)
+            assertEquals(2, requests.size)
+            assertFalse("photo.enhance" in requests.first())
+            assertFalse("\"tools\":" in requests.last())
+            for (id in selection) assertEquals(id in ids, "result-$id" in requests.last())
+        }
+    }
+
+    @Test
+    fun `narrowed reads reject unoffered actions`() = runBlocking {
+        val gateway = FakeRuntimeGateway()
+        val response = HttpTransportResponse(
+            200, """{"choices":[{"message":{"tool_calls":[{"id":"q","function":{"name":"fs.delete"}}]}}]}""",
+        )
+        val agent = conversationalAgent(gateway, mutableListOf(), response, select = { setOf("photo.stats") })
+        assertIs<AgentTurnResult.Refuse>(agent.runTurn("narrow", "Check stats").toList().last())
+        assertTrue(gateway.probeCalls.isEmpty() && gateway.executedRequests.isEmpty())
+    }
+
+    @Test
+    fun `missing tools and writes cannot restrict the planning catalog`() = runBlocking {
+        val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
+        for (id in listOf("missing", "photo.enhance")) {
+            val requests = mutableListOf<String>()
+            val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, select = { setOf(id) })
+            agent.runTurn("full", "Help").toList()
+            assertContains(requests.single(), "photo.stats")
+            assertContains(requests.single(), "photo.enhance")
+        }
+    }
+
     private fun conversationalAgent(
         gateway: FakeRuntimeGateway,
         requests: MutableList<String>,
         vararg responses: HttpTransportResponse,
+        select: ((String) -> Set<String>?)? = null,
     ): McosAgent {
         val transport = object : LlmHttpTransport {
             override suspend fun postJson(
@@ -512,7 +622,10 @@ class AgentLoopTest {
             }
         }
         val provider = OpenAiLlmProvider(LlmConfig(apiKey = "test"), transport)
-        return McosAgent(LlmPlanner(provider, registry, allowConversationalReplies = true), gateway, registry)
+        return McosAgent(
+            LlmPlanner(provider, registry, allowConversationalReplies = true, conversationTools = select),
+            gateway, registry,
+        )
     }
 
     @Test

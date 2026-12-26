@@ -24,14 +24,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -308,20 +305,12 @@ private fun RenameTaskDialog(entry: TaskHistoryEntry, enabled: Boolean, onDismis
     var title by rememberSaveable(entry.id) { mutableStateOf(entry.title) }
     val canSave = enabled && title.isNotBlank() && title.trim() != entry.title
     val save: () -> Unit = { if (canSave) onSave(title) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.workspace_rename)) },
-        text = {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { if (it.length <= TASK_TITLE_LIMIT) title = it },
-                label = { Text(stringResource(R.string.workspace_title)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { save() }),
-            )
-        },
-        confirmButton = { TextButton(onClick = save, enabled = canSave) { Text(stringResource(R.string.workspace_save)) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.workspace_cancel)) } },
-    )
+    AgentDialog(
+        title = stringResource(R.string.workspace_rename),
+        dismiss = onDismiss,
+        actions = { DialogActions(stringResource(R.string.workspace_save), onDismiss, save, enabled = canSave) },
+    ) {
+        DialogField(title, { if (it.length <= TASK_TITLE_LIMIT) title = it },
+            stringResource(R.string.workspace_title), TASK_TITLE_LIMIT, onDone = save)
+    }
 }

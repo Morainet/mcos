@@ -249,7 +249,21 @@ interface DeviceInfoService {
     suspend fun setBrightness(level: Int)
 }
 
-data class BatteryInfo(val percent: Int, val charging: Boolean, val temperatureC: Int? = null)
+enum class BatteryChargeStatus { CHARGING, FULLY_CHARGED, DISCHARGING, NOT_CHARGING, UNKNOWN }
+
+data class BatteryInfo(
+    val percent: Int,
+    val charging: Boolean,
+    val temperatureC: Int?,
+    val chargeStatus: BatteryChargeStatus?,
+) {
+    // Keep the original constructor for hosts that only report a boolean.
+    constructor(percent: Int, charging: Boolean, temperatureC: Int? = null) :
+        this(percent, charging, temperatureC, null)
+
+    constructor(percent: Int, status: BatteryChargeStatus, temperatureC: Int? = null) :
+        this(percent, status == BatteryChargeStatus.CHARGING, temperatureC, status)
+}
 
 /** [ssid]/[strength] are null when unavailable (e.g. no location permission on Android 10+). */
 data class WifiInfo(val connected: Boolean, val ssid: String? = null, val strength: Int? = null)

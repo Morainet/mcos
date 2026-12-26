@@ -40,7 +40,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.morainet.mcos.android.AppDeps
@@ -85,7 +84,18 @@ internal fun MCOSApp(
     val context = LocalContext.current.applicationContext
     val imageStore = remember(context) { ChatImageStore(context) }
     // Bind the process runtime to this Activity's view model.
-    LaunchedEffect(deps, imageStore) { vm.attach(deps, imageStore::read) }
+    val interruptedMessage = stringResource(R.string.task_interrupted)
+    val feedback = ReplyFeedback(
+        stopped = stringResource(R.string.reply_stopped),
+        streamInterrupted = stringResource(R.string.reply_streaminterrupted),
+        unreachable = stringResource(R.string.reply_unreachable),
+        timeout = stringResource(R.string.reply_timeout),
+        deadline = stringResource(R.string.reply_deadline),
+        empty = stringResource(R.string.reply_empty),
+    )
+    LaunchedEffect(deps, imageStore, feedback, interruptedMessage) {
+        vm.attach(deps, interruptedMessage, feedback, imageStore::read)
+    }
     val ui by vm.uiState.collectAsState()
     val events by vm.events.collectAsState()
 
@@ -134,10 +144,17 @@ internal fun MCOSApp(
         if (galleryVisible) closeGallery() else goBack()
     }
     SideEffect { onGalleryVisibilityChanged(galleryVisible) }
-    val canSwitch = ui.tasksReady && !ui.isExecuting && !ui.preparingImage &&
+    val canSwitch = ui.tasksReady && !ui.isExecuting && !ui.preparingImage && !ui.preparingDocument &&
         ui.pendingAgentPlan == null && ui.pendingConfirmation == null
 
     McosTheme(dark = darkTheme) {
+        val inspectionLabels = InspectionLabels(
+            request = stringResource(R.string.workspace_inspection),
+            found = stringResource(R.string.inspection_found),
+            verified = stringResource(R.string.inspection_verified),
+            cancelled = stringResource(R.string.inspection_cancelled),
+        )
+        val runSample = { vm.runInspectionTask(inspectionLabels) }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val pageModifier = if (galleryVisible || page == ShellPage.MENU) {
                 Modifier.clearAndSetSemantics { invisibleToUser() }
@@ -170,6 +187,7 @@ internal fun MCOSApp(
                                 page = ShellPage.MENU
                             },
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
+                            onRunSample = runSample,
                         )
                     }
                     return@WorkspacePages
@@ -282,78 +300,19 @@ internal fun MCOSApp(
                     onChangeDarkTheme = onChangeDarkTheme,
                     onRunSample = {
                         page = ShellPage.AGENT
-                        vm.runInspectionTask()
+                        runSample()
                     },
                 )
             }
         }
 
-        // ── Pending confirmation dialog (08-security.md §5) ─────────────
-        // The run is suspended on a ConfirmationNeeded event until the user
-        // approves or denies the command.
         ui.pendingConfirmation?.let { confirmation ->
-            AlertDialog(
-                onDismissRequest = { vm.respondConfirmation(false) },
-                title = {
-                    val recordId = ui.inspectionRecordId
-                    Text(if (recordId != null) "Export inspection $recordId?" else "Approve action?")
-                },
-                text = {
-                    if (ui.inspectionRecordId != null) {
-                        Text("A text file will be saved in MCOS private storage.")
-                    } else Column {
-                        Text(
-                            confirmation.commandId,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(McosSpace.sm))
-                        Text(confirmation.reason, style = MaterialTheme.typography.bodyMedium)
-                        confirmation.sideEffectClass?.let { risk ->
-                            Spacer(Modifier.height(McosSpace.md))
-                            Text(
-                                "Risk level: $risk",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (risk == "destructive") {
-                                    MaterialTheme.colorScheme.error
-                                } else {
-                                    McosWarningColor
-                                },
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { vm.respondConfirmation(true) }) {
-                        Text(if (ui.inspectionRecordId != null) "Export" else "Allow")
-                    }
-                },
-                dismissButton = { TextButton(onClick = { vm.respondConfirmation(false) }) { Text("Deny") } },
-            )
+            ActionApproval(confirmation, ui.inspectionRecordId) { approved ->
+                if (vm.uiState.value.pendingConfirmation === confirmation) vm.respondConfirmation(approved)
+            }
         }
-
-        // ── Agent plan approval (06-agent.md §11 PlanReady) ─────────────
-        // The multi-turn Agent loop staged a final plan after its probes;
-        // only the user's Allow here executes it (reads already ran during
-        // probing; everything beyond read waits for this decision).
         ui.pendingAgentPlan?.let { preview ->
-            AlertDialog(
-                onDismissRequest = { vm.resumeAgentTurn(false) },
-                title = { Text("Approve agent plan?") },
-                text = {
-                    Column {
-                        Text("The agent staged this plan:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(McosSpace.sm))
-                        Text(
-                            preview,
-                            fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                },
-                confirmButton = { TextButton(onClick = { vm.resumeAgentTurn(true) }) { Text("Allow") } },
-                dismissButton = { TextButton(onClick = { vm.resumeAgentTurn(false) }) { Text("Deny") } },
-            )
+            PlanApproval(preview, vm::resumeAgentTurn)
         }
 
         // ── Marketplace install confirmation ─────────────────────────────

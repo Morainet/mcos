@@ -1,0 +1,35 @@
+<resources>
+    <string name="dialog_close">关闭</string>
+    <string name="doc_attach">添加文件</string>
+    <string name="doc_formats">PDF、Word、Excel 或文本，最大 8 MB</string>
+    <string name="doc_progress">正在提取文件文字…</string>
+    <string name="doc_invalid">无法提取文字。请选择 8 MB 内的文字版 PDF、DOCX、XLSX 或 UTF-8 文本。</string>
+    <string name="doc_default">请用中文总结这份文件，列出重点和依据。</string>
+    <string name="doc_remove">移除文件</string>
+    <string name="doc_preview">文件预览</string>
+    <string name="doc_chars">%1$d 字 · 发送时提供给当前模型</string>
+    <string name="doc_excerpt">%1$d 字 · 发送时仅提供相关片段</string>
+    <string name="doc_partial">仅提取前 %1$d 字 · 发送相关片段</string>
+    <string name="notes_title">管理记忆</string>
+    <string name="notes_explain">仅保存你确认的内容。启用后会发给当前模型，请勿保存密码或密钥。</string>
+    <string name="notes_use">使用已保存的记忆</string>
+    <string name="notes_detail">保存偏好，在新对话中继续使用</string>
+    <string name="notes_new">添加记忆</string>
+    <string name="notes_empty">试试输入“请记住，我喜欢简短的回答”</string>
+    <string name="notes_save">保存</string>
+    <string name="notes_confirm">保存到长期记忆？</string>
+    <string name="notes_delete">删除记忆</string>
+    <string name="notes_edit">编辑记忆</string>
+    <string name="notes_cancel">取消</string>
+    <string name="notes_limit">最多保存 12 条记忆，请先删除一条。</string>
+    <string name="notes_saved">已保存到记忆</string>
+    <string name="notes_duplicate">这条记忆已保存</string>
+    <string name="notes_prompt">例如，我喜欢用表格对比方案</string>
+    <string name="notes_remove_confirm">删除后，新对话将不再引用这条记忆。已有的聊天记录会保留。</string>
+    <string name="chat_more_actions">更多操作</string>
+    <string name="doc_summary_action">总结文件</string>
+    <string name="doc_points_action">提取重点</string>
+    <string name="doc_tasks_action">整理待办</string>
+    <string name="doc_points">提取这份文件的核心要点，并注明依据。</string>
+    <string name="doc_tasks">列出文件里的待办事项、负责人和截止时间，未提及的内容标为未说明。</string>
+</resources>

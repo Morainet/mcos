@@ -611,6 +611,7 @@ class SystemPlugin : McosPlugin {
             return CommandResult.Ok(
                 value = buildJsonObject {
                     put("percent", JsonPrimitive(b.percent))
+                    b.chargeStatus?.let { put("chargeStatus", JsonPrimitive(it.name)) }
                     put("charging", JsonPrimitive(b.charging))
                     put("temperatureC", b.temperatureC?.let { JsonPrimitive(it) }.orJsonNull())
                 }
@@ -651,6 +652,7 @@ class SystemPlugin : McosPlugin {
             val v = deviceInfoOrUnavailable().volume()
             return CommandResult.Ok(
                 value = buildJsonObject {
+                    put("unit", JsonPrimitive("%"))
                     put("music", JsonPrimitive(v.musicPercent))
                     put("ring", v.ringPercent?.let { JsonPrimitive(it) }.orJsonNull())
                     put("alarm", v.alarmPercent?.let { JsonPrimitive(it) }.orJsonNull())

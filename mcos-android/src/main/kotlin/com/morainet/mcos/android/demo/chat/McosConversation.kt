@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
@@ -46,6 +47,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -61,26 +63,62 @@ import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.ChatMessage
+import com.morainet.mcos.android.demo.shell.ChatMessageKind
 import com.morainet.mcos.android.demo.shell.ChatRole
+import com.morainet.mcos.android.demo.shell.ReplyActivity
+import com.morainet.mcos.android.demo.shell.ReplyInfo
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Fold adjacent trace and answer into the same keyed row without altering the saved transcript. */
+internal fun conversationRows(messages: List<ChatMessage>, liveId: Long?): List<ChatMessage> = buildList {
+    for (message in messages) {
+        val trace = lastOrNull()
+        if (trace?.kind == ChatMessageKind.TOOLS && message.role == ChatRole.AGENT &&
+            message.kind == ChatMessageKind.TEXT && (message.replyInfo != null || message.id == liveId)
+        ) {
+            removeAt(lastIndex)
+            add(message.copy(toolCalls = trace.toolCalls))
+        } else add(message)
+    }
+}
 
 @Composable
 internal fun TaskConversation(
     messages: List<ChatMessage>,
-    outcome: String?,
-    inlineProgress: String?,
+    activity: ReplyActivity?,
+    slow: Boolean,
     canRestoreRequest: Boolean,
     onRestoreRequest: (Long) -> Unit,
     imageStore: ChatImageStore,
     onOpenImages: (List<String>, Int) -> Unit,
     modifier: Modifier,
 ) {
-    val latest = messages.last()
+    val rows = remember(messages, activity?.id) { conversationRows(messages, activity?.id) }
+    val latest = rows.last()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(latest.id) {
-        if (latest.role == ChatRole.USER) list.scrollToItem(0)
+    // The user row and live reply can arrive in the same frame.
+    val requestId = rows.lastOrNull { it.role == ChatRole.USER }?.id
+    LaunchedEffect(requestId) {
+        if (latest.role == ChatRole.USER || activity != null) list.scrollToItem(0)
+    }
+    // Reverse layout follows new lines at the bottom. Inside a long response, preserve
+    // the distance from its top instead, without interrupting a drag or fling.
+    LaunchedEffect(list, latest.id) {
+        if (activity?.id != latest.id) return@LaunchedEffect
+        var previousHeight: Int? = null
+        snapshotFlow {
+            if (list.firstVisibleItemIndex == 1 && list.canScrollBackward) {
+                list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == latest.id }?.size
+            } else null
+        }.collect { height ->
+            val before = previousHeight
+            previousHeight = height
+            if (height != null && before != null && height != before) {
+                list.dispatchRawDelta((height - before).toFloat())
+            }
+        }
     }
     val showLatest by remember(list) {
         derivedStateOf { list.canScrollBackward }
@@ -96,26 +134,23 @@ internal fun TaskConversation(
         ) {
             // Index zero anchors the bottom even while the last message grows.
             item(key = "conversation-footer") {
-                if (inlineProgress == null) {
-                    Spacer(Modifier.height(1.dp))
-                } else {
-                    TaskProgress(inlineProgress)
-                }
+                Spacer(Modifier.height(1.dp))
             }
-            itemsIndexed(messages.asReversed(), key = { _, message -> message.id }) { index, message ->
-                val result = outcome?.takeIf {
-                    index == 0 && message.role == ChatRole.AGENT && message.text == "✓ $it"
-                }
-                if (result != null) {
-                    TaskResult(result)
+            itemsIndexed(rows.asReversed(), key = { _, message -> message.id }) { index, message ->
+                if (message.kind == ChatMessageKind.TOOLS) {
+                    ReplyHeader(message.id, ReplyInfo(), null, false, message.toolCalls)
+                } else if (message.role == ChatRole.AGENT && message.kind != ChatMessageKind.TEXT) {
+                    TaskCard(message)
                 } else {
-                    val previous = messages.getOrNull(messages.lastIndex - index - 1)
+                    val previous = rows.getOrNull(rows.lastIndex - index - 1)
                     val editRetry: (() -> Unit)? =
                         if (index == 0 && canRestoreRequest && message.retryOfUserMessageId != null) {
                             { onRestoreRequest(message.id) }
                         } else null
                     TaskMessage(
-                        message, previous?.role != ChatRole.AGENT, editRetry, imageStore, onOpenImages,
+                        message, previous?.role != ChatRole.AGENT || previous.kind != ChatMessageKind.TEXT,
+                        editRetry, imageStore, onOpenImages,
+                        activity?.takeIf { it.id == message.id }, slow,
                     )
                 }
             }
@@ -154,6 +189,8 @@ private fun TaskMessage(
     onEditRetry: (() -> Unit)?,
     imageStore: ChatImageStore,
     onOpenImages: (List<String>, Int) -> Unit,
+    live: ReplyActivity?,
+    slow: Boolean,
 ) {
     when (message.role) {
         ChatRole.USER -> Box(
@@ -171,6 +208,10 @@ private fun TaskMessage(
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
                 Column(horizontalAlignment = Alignment.End) {
+                    message.documentName?.let {
+                        Text(it, Modifier.padding(horizontal = McosSpace.xl, vertical = McosSpace.sm),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
                     if (message.imageIds.isNotEmpty()) {
                         Row(
                             modifier = Modifier.padding(McosSpace.md).horizontalScroll(rememberScrollState()),
@@ -203,7 +244,10 @@ private fun TaskMessage(
             Modifier.fillMaxWidth().padding(horizontal = McosSpace.xs),
             verticalArrangement = Arrangement.spacedBy(McosSpace.xs),
         ) {
-            if (showAgentLabel) {
+            val info = live?.info ?: message.replyInfo
+            if (info != null) {
+                ReplyHeader(message.id, info, live, slow, message.toolCalls)
+            } else if (showAgentLabel) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(McosSpace.sm),
@@ -216,10 +260,13 @@ private fun TaskMessage(
                     )
                 }
             }
-            SelectionContainer {
-                MarkdownReply(message.text, canCopyCode = message.useAsContext)
+            val complete = message.useAsContext || message.replyInfo != null
+            if (message.text.isNotBlank()) {
+                SelectionContainer {
+                    MarkdownReply(message.text, canCopyCode = complete, streaming = live != null)
+                }
             }
-            if (message.useAsContext && message.text.isNotBlank()) {
+            if (complete && message.text.isNotBlank()) {
                 CopyToClipboardButton(message.text, label = stringResource(R.string.chat_copy_reply))
             }
         }
@@ -250,6 +297,7 @@ private fun TaskMessage(
 @Composable
 internal fun CopyToClipboardButton(text: String, label: String) {
     val clipboard = LocalClipboardManager.current
+    val copiedLabel = stringResource(R.string.task_copied)
     var copied by remember(text) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -264,7 +312,7 @@ internal fun CopyToClipboardButton(text: String, label: String) {
             copied = true
         },
         modifier = Modifier.semantics {
-            if (copied) stateDescription = "Copied to clipboard"
+            if (copied) stateDescription = copiedLabel
             liveRegion = LiveRegionMode.Polite
         },
     ) {
@@ -278,11 +326,13 @@ internal fun CopyToClipboardButton(text: String, label: String) {
 }
 
 @Composable
-private fun TaskResult(result: String) {
+private fun TaskCard(message: ChatMessage) {
     val palette = MaterialTheme.colorScheme
-    val title = result.substringBefore('\n')
-    val details = result.substringAfter('\n', "")
-    var expanded by rememberSaveable(result) { mutableStateOf(false) }
+    val plan = message.kind == ChatMessageKind.PLAN
+    val content = if (plan) message.text else message.text.removePrefix("✓ ")
+    val title = if (plan) stringResource(R.string.task_plan) else content.substringBefore('\n')
+    val details = if (plan) content else content.substringAfter('\n', "")
+    var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
     val toggle = if (details.isNotBlank()) {
         Modifier.clickable(
             role = Role.Button,
@@ -301,34 +351,45 @@ private fun TaskResult(result: String) {
         border = BorderStroke(1.dp, palette.outlineVariant),
     ) {
         Column {
-            Row(
-                modifier = Modifier.fillMaxWidth().then(toggle)
-                    .heightIn(min = 48.dp).padding(horizontal = McosSpace.lg, vertical = McosSpace.md),
-                horizontalArrangement = Arrangement.spacedBy(McosSpace.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = palette.tertiary,
-                    modifier = Modifier.size(19.dp))
-                Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                if (details.isNotBlank()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.weight(1f).then(toggle)
+                        .heightIn(min = 52.dp).padding(horizontal = McosSpace.lg, vertical = McosSpace.md),
+                    horizontalArrangement = Arrangement.spacedBy(McosSpace.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(
-                        if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = palette.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        if (plan) Icons.AutoMirrored.Outlined.FactCheck else Icons.Default.CheckCircle,
+                        contentDescription = if (plan) null else stringResource(R.string.task_completed),
+                        tint = if (plan) palette.primary else palette.tertiary,
+                        modifier = Modifier.size(20.dp),
                     )
+                    Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    if (details.isNotBlank()) {
+                        Icon(
+                            if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = palette.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
+                if (!plan) CopyToClipboardButton(content, stringResource(R.string.task_copy_result))
             }
             if (expanded) {
-                SelectionContainer {
-                    Text(
-                        details,
-                        modifier = Modifier.padding(
-                            start = McosSpace.lg, end = McosSpace.lg, bottom = McosSpace.lg,
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.onSurfaceVariant,
-                    )
+                Surface(
+                    color = palette.surfaceVariant,
+                    shape = RoundedCornerShape(McosRadius.md),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = McosSpace.md).padding(bottom = McosSpace.md),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            details,
+                            modifier = Modifier.padding(McosSpace.lg),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.onSurface,
+                        )
+                    }
                 }
             }
         }

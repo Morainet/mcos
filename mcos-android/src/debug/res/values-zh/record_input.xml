@@ -1,0 +1,10 @@
+<resources>
+    <string name="record_id_label">记录编号</string>
+    <string name="record_id_required">请输入记录编号</string>
+    <string name="export_entered_record">预览并导出指定记录</string>
+    <string name="find_latest_record">查找最近完成的记录</string>
+    <string name="export_located_record">预览并导出已找到的记录</string>
+    <string name="latest_record_result">最近完成的记录为 %1$s\n查询结果为 %2$s</string>
+    <string name="latest_record_failure">记录查询失败（%1$s）</string>
+    <string name="export_confirmation_message">将记录 %1$s 导出到本应用的私有存储空间。\n运行编号为 %2$s</string>
+</resources>

@@ -32,6 +32,7 @@ open class OpenAiLlmProvider(
     protected val config: LlmConfig,
     private val transport: LlmHttpTransport = JdkLlmHttpTransport(),
     override val id: String = "openai",
+    private val onStreamActivity: (ModelStreamActivity) -> Unit = {},
 ) : LlmProvider, StreamingLlmProvider {
 
     override val capabilities: Set<Capability> =
@@ -227,10 +228,9 @@ open class OpenAiLlmProvider(
         val body = if (tools.isEmpty()) {
             buildRequestBody(messages, imageUrls = imageUrls, streaming = true)
         } else {
-            val json = Json.parseToJsonElement(buildToolCallRequestBody(messages, tools)).jsonObject
-            JsonObject(json + ("stream" to JsonPrimitive(true))).toString()
+            buildToolCallRequestBody(messages, tools, streaming = true)
         }
-        val pending = OpenAiStream()
+        val pending = OpenAiStream(onStreamActivity)
         var nonStreaming: HttpTransportResponse? = null
         eventTransport.postEvents(
             config.endpoint, config.apiKey, body, config.connectTimeoutMs, config.requestTimeoutMs,
@@ -315,8 +315,10 @@ open class OpenAiLlmProvider(
     private fun buildToolCallRequestBody(
         messages: List<ChatMessage>,
         tools: List<ToolDescriptor>,
+        streaming: Boolean = false,
     ): String =
         buildJsonObject {
+            if (streaming) put("stream", true)
             put("model", JsonPrimitive(config.model))
             put("max_tokens", JsonPrimitive(config.maxTokens))
             put("temperature", JsonPrimitive(config.temperature))
@@ -336,7 +338,13 @@ open class OpenAiLlmProvider(
                         put("function", buildJsonObject {
                             put("name", JsonPrimitive(tool.command))
                             put("description", JsonPrimitive(tool.description))
-                            put("parameters", tool.inputSchema)
+                            // The SDK defaults to {}. Ollama needs a typed object even for no-argument tools.
+                            put("parameters", if (tool.inputSchema.isEmpty()) {
+                                buildJsonObject {
+                                    put("type", "object")
+                                    put("properties", JsonObject(emptyMap()))
+                                }
+                            } else tool.inputSchema)
                         })
                     })
                 }

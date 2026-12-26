@@ -168,6 +168,28 @@ class OpenAiLlmProviderTransportTest {
     }
 
     @Test
+    fun `empty tool schemas become typed objects without changing declared parameters`() = runBlocking {
+        val response = HttpTransportResponse(200, """{"choices":[{"message":{"content":"ok"}}]}""")
+        val transport = StubTransport(listOf(response))
+        val declared = Json.parseToJsonElement(
+            """{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}""",
+        ).jsonObject
+        OpenAiLlmProvider(config, transport).toolCall(
+            messages = listOf(ChatMessage("user", "query")),
+            tools = listOf(
+                ToolDescriptor("latest", "Find latest", JsonObject(emptyMap())),
+                ToolDescriptor("lookup", "Look up by ID", declared),
+            ),
+        )
+        val body = Json.parseToJsonElement(checkNotNull(transport.lastBody)).jsonObject
+        val parameters = body.getValue("tools").jsonArray.map {
+            it.jsonObject.getValue("function").jsonObject.getValue("parameters")
+        }
+        assertEquals(Json.parseToJsonElement("""{"type":"object","properties":{}}"""), parameters.first())
+        assertEquals(declared, parameters.last())
+    }
+
+    @Test
     fun `toolCall forwards transport errors`() = runBlocking {
         val transport = ThrowingTransport(LlmTransportException("LLM_TIMEOUT", "timed out", true))
         val provider = OpenAiLlmProvider(config, transport)

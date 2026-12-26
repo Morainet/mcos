@@ -117,7 +117,7 @@ class McosAgent(
         var outcome: AgentTurnResult? = null
         try {
             // Re-enter the same loop over the retained goal + observations.
-            outcome = driveTurn(sessionId, goal, history)
+            outcome = driveTurn(sessionId, goal, history, resuming = true)
         } finally {
             sessions.finishSuspendedResume(
                 sessionId,
@@ -136,6 +136,7 @@ class McosAgent(
         sessionId: String,
         userMessage: String,
         history: List<ChatMessage>,
+        resuming: Boolean = false,
     ): AgentTurnResult {
         sessions.setActiveJob(sessionId, currentCoroutineContext().job)
         try {
@@ -144,6 +145,8 @@ class McosAgent(
             var probeCount = 0
             var replanCount = 0
             var lastProbedPlanIds: Set<String>? = null
+            var completedReads = emptyList<Command>()
+            var lastObservation: String? = null
             val seenCommandIds = mutableSetOf<String>()
 
             val terminal = withTimeoutOrNull(caps.maxWallClockMs) {
@@ -151,8 +154,10 @@ class McosAgent(
                     // 1. Compile — folds this session's observations into the
                     //    prompt as extraContext (06 §11.1).
                     val context = sessions.observations(sessionId)
-                    val plan = planner.plan(
+                    val plan = planner.planForTurn(
                         userMessage, extraContext = context.ifBlank { null }, history = history,
+                        completedReads = completedReads, fresh = !resuming && replanCount == 0,
+                        lastObservation = lastObservation,
                     ) { delta ->
                         emit(AgentTurnResult.AnswerDelta(delta))
                     }
@@ -249,6 +254,10 @@ class McosAgent(
                     currentCoroutineContext().ensureActive()
 
                     val observation = formatObservation(prefix, results)
+                    completedReads = if (prefix.size == plan.commands.size && results.size == prefix.size &&
+                        results.all { it is CommandResult.Ok }
+                    ) prefix else emptyList()
+                    lastObservation = observation
                     sessions.recordProbe(sessionId, observation)
                     probeCount += prefix.size
                     replanCount += 1

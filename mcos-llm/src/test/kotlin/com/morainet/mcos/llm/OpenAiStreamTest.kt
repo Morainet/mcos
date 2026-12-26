@@ -35,5 +35,38 @@ class OpenAiStreamTest {
         assertFailsWith<LlmTransportException> { stream.result() }
     }
 
+    @Test
+    fun `only explicit summaries and proposed counts are published before tool validation`() {
+        val activity = mutableListOf<ModelStreamActivity>()
+        val stream = OpenAiStream { activity += it }
+        stream.receive(choice("""{"delta":{"reasoning_content":"private","thought_signature":"secret"}}"""))
+        stream.receive(choice("""{"delta":{"reasoning_summary":"Looking up "}}"""))
+        stream.receive(choice("""{"delta":{"thought_summary":"a record."}}"""))
+        stream.receive(choice(
+            """{"delta":{"tool_calls":[{"index":0,"id":"id","function":{"name":"read","arguments":"{"}}]}}""",
+        ))
+        stream.receive(choice(
+            """{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}""",
+        ))
+        assertEquals(listOf(
+            ModelStreamActivity.SummaryDelta("Looking up "),
+            ModelStreamActivity.SummaryDelta("a record."),
+            ModelStreamActivity.PreparingTools(1),
+        ), activity)
+        assertEquals("", stream.result().content)
+        assertEquals("read", stream.result().toolCalls.single().command)
+    }
+
+    @Test
+    fun `summary is bounded and cannot contaminate the streamed answer`() {
+        val activity = mutableListOf<ModelStreamActivity>()
+        val stream = OpenAiStream { activity += it }
+        stream.receive(choice("""{"delta":{"reasoning_summary":"${"a".repeat(3000)}"}}"""))
+        val answer = stream.receive(choice("""{"delta":{"content":"answer"},"finish_reason":"stop"}"""))
+        assertEquals(2048, (activity.single() as ModelStreamActivity.SummaryDelta).text.length)
+        assertEquals("answer", answer)
+        assertEquals(answer, stream.result().content)
+    }
+
     private fun choice(raw: String) = Json.parseToJsonElement(raw).jsonObject
 }

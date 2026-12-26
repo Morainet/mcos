@@ -13,6 +13,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.display.DisplayManager
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
@@ -29,8 +30,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Surface
-import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.morainet.mcos.sdk.*
@@ -430,6 +432,14 @@ class AndroidMediaService(private val context: Context) : MediaService {
 
 // ── DeviceInfoService / ClipboardService / HapticsService ───────────────────
 
+internal fun batteryChargeStatus(status: Int): BatteryChargeStatus = when (status) {
+    BatteryManager.BATTERY_STATUS_CHARGING -> BatteryChargeStatus.CHARGING
+    BatteryManager.BATTERY_STATUS_FULL -> BatteryChargeStatus.FULLY_CHARGED
+    BatteryManager.BATTERY_STATUS_DISCHARGING -> BatteryChargeStatus.DISCHARGING
+    BatteryManager.BATTERY_STATUS_NOT_CHARGING -> BatteryChargeStatus.NOT_CHARGING
+    else -> BatteryChargeStatus.UNKNOWN
+}
+
 /**
  * Real Android device telemetry. Every value comes from a system API —
  * nothing is fabricated. Data the OS will not hand out without a grant
@@ -460,12 +470,10 @@ class AndroidDeviceInfoService(
         val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val percent = if (level >= 0 && scale > 0) level * 100 / scale else 0
         val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == BatteryManager.BATTERY_STATUS_FULL
         val rawTemp = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
             ?: Int.MIN_VALUE
         val tempC = if (rawTemp == Int.MIN_VALUE) null else rawTemp / 10
-        return BatteryInfo(percent, charging, tempC)
+        return BatteryInfo(percent, batteryChargeStatus(status), tempC)
     }
 
     override suspend fun wifi(): WifiInfo {
@@ -496,13 +504,14 @@ class AndroidDeviceInfoService(
     }
 
     override suspend fun screen(): ScreenInfo {
-        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val rotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            context.display?.rotation ?: Surface.ROTATION_0
-        } else {
-            @Suppress("DEPRECATION") wm.defaultDisplay?.rotation ?: Surface.ROTATION_0
+        // An application context has no associated window. Measure the default display,
+        // including system bars, rather than the chat window's available height.
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val rotation = display?.rotation ?: Surface.ROTATION_0
+        @Suppress("DEPRECATION")
+        val metrics = if (display == null) context.resources.displayMetrics else DisplayMetrics().also {
+            display.getRealMetrics(it)
         }
-        val metrics = context.resources.displayMetrics
         val brightness = try {
             Settings.System.getInt(
                 context.contentResolver, Settings.System.SCREEN_BRIGHTNESS
