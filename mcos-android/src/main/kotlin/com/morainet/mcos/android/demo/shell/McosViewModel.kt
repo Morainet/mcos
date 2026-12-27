@@ -102,6 +102,7 @@ private const val MAX_LOG_LINES = 1_000
  * [McosViewModel]; the composables only render.
  */
 data class McosUiState(
+    val tavily: Boolean = false,
     val dslText: String = DEFAULT_DSL,
     val nlText: String = "",
     /** Per-vendor editable settings (key/model/endpoint), one row per preset. */
@@ -445,7 +446,17 @@ class McosViewModel : ViewModel() {
      * and then removed. After loading, every vendor with a key is registered
      * and probed so the settings page shows real health.
      */
+    private val searchKey = "web.search.tavily"
+
+    internal suspend fun setSearchKey(value: String) {
+        val store = deps().secureStore
+        if (value.isEmpty()) store.remove(searchKey) else store.put(searchKey, value.encodeToByteArray())
+        _uiState.update { it.copy(tavily = value.isNotEmpty()) }
+    }
+
     private suspend fun restoreVendors(store: SecureStore) {
+        val hasSearchKey = store.get(searchKey)?.isNotEmpty() == true
+        _uiState.update { it.copy(tavily = hasSearchKey) }
         // One-time migration: legacy key → openai vendor (only if not already set).
         val legacy = store.get(LEGACY_LLM_API_KEY)?.decodeToString()
         if (!legacy.isNullOrBlank() && store.get(vendorKeyKey(LlmVendors.DEFAULT_ID)) == null) {
@@ -503,7 +514,7 @@ class McosViewModel : ViewModel() {
     private fun finishReply(text: String, useAsContext: Boolean = true) {
         _uiState.update { state ->
             val activity = state.replyActivity
-            val info = activity?.info?.takeIf { useAsContext }?.copy(totalMs = activity.elapsedMs())
+            val info = activity?.info?.takeIf { useAsContext || it.search != null }?.copy(totalMs = activity.elapsedMs())
             val message = ChatMessage(
                 id = state.streamingReply?.id ?: activity?.id ?: nextMsgId++,
                 role = ChatRole.AGENT,
@@ -1362,14 +1373,27 @@ class McosViewModel : ViewModel() {
     internal var agentBridgeOverride: AgentBridge? = null
 
     /** Start an Agent turn for the current NL input (probe → replan loop). */
-    fun agentTurn(documentQuestion: String = "Summarize this document.") {
+    private fun showSearch(trace: SearchTrace) {
+        _uiState.update { state ->
+            val live = state.replyActivity ?: return@update state
+            state.copy(replyActivity = live.copy(info = live.info.copy(search = trace)))
+        }
+    }
+
+    fun agentTurn(
+        documentQuestion: String = "Summarize this document.",
+        web: Boolean = false,
+        emptySearch: String = "No results. Try different keywords.",
+        searchError: String = "Search failed. Check your connection and search settings.",
+    ) {
         val s = _uiState.value
         val imageIds = s.draftImageIds
         val document = s.document
         if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageIds.isEmpty() && document == null)) return
 
         val config = selectedLlmConfig()
-        if (config == null && (document != null || imageIds.isNotEmpty() || agentBridgeOverride == null)) {
+        if (web && (document != null || imageIds.isNotEmpty() || s.nlText.trim().length !in 1..300)) return
+        if (config == null && (web || document != null || imageIds.isNotEmpty() || agentBridgeOverride == null)) {
             say(ChatRole.SYSTEM, "Connect a model in Settings to run your own tasks.")
             return
         }
@@ -1384,6 +1408,27 @@ class McosViewModel : ViewModel() {
         }
         val userMessageId = say(ChatRole.USER, goal, imageIds = imageIds, documentName = document?.name)
         launchAgentWork(AgentProgress.WAITING_FOR_MODEL, requestId = userMessageId) {
+            if (web) {
+                val trace = SearchTrace(goal, tavily = s.tavily)
+                showSearch(trace)
+                val key = if (s.tavily) checkNotNull(deps().secureStore.get(searchKey)).decodeToString() else null
+                val sources = searchWeb(goal, key, goal.any { it in '一'..'鿿' })
+                if (sources.isNullOrEmpty()) {
+                    handleAgentResult(AgentTurnResult.Refuse("WEB_SEARCH", if (sources == null) searchError else emptySearch))
+                    return@launchAgentWork
+                }
+                val found = trace.copy(sources = sources)
+                showSearch(found)
+                val provider = OpenAiLlmProvider(
+                    config = checkNotNull(config), transport = AndroidLlmHttpTransport(), onStreamActivity = ::onModelActivity,
+                )
+                val reply = provider.streamChat(found.messages()) { handleAgentResult(AgentTurnResult.AnswerDelta(it)) }
+                when (reply) {
+                    is LlmResponse.Ok -> handleAgentResult(AgentTurnResult.Answer(reply.content))
+                    is LlmResponse.Err -> handleAgentResult(AgentTurnResult.Refuse(reply.code, "Model request failed."))
+                }
+                return@launchAgentWork
+            }
             if (document != null) {
                 val provider = OpenAiLlmProvider(
                     config = checkNotNull(config), transport = AndroidLlmHttpTransport(), onStreamActivity = ::onModelActivity,
@@ -1789,6 +1834,7 @@ class McosViewModel : ViewModel() {
                         feedback.unreachable
                     LlmErrorCode.STREAM_INTERRUPTED -> feedback.streamInterrupted
                     LlmErrorCode.EMPTY_RESPONSE -> feedback.empty
+                    "WEB_SEARCH" -> result.reason
                     "IMAGE_UNAVAILABLE" -> "An attached image is no longer available. Choose it again to retry."
                     "IMAGE_ANALYSIS_FAILED" -> "Image request failed. Check that the selected model supports images."
                     else -> null

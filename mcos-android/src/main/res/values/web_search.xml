@@ -1,0 +1,23 @@
+<resources>
+    <string name="web_chip">Web search · Settings</string>
+    <string name="web_tools">Add and tools</string>
+    <string name="web_title">Search the web</string>
+    <string name="web_file_hint">Remove this file to add other attachments or search the web.</string>
+    <string name="web_empty">No sources found. Try different keywords.</string>
+    <string name="web_error">Search failed. Check your connection and search settings.</string>
+    <string name="web_done">Searched · %1$d sources</string>
+    <string name="web_searching">Searching the web…</string>
+    <string name="web_reading">Reviewing %1$d results…</string>
+    <string name="web_writing">Writing from sources…</string>
+    <string name="web_tavily">Tavily · Current question only</string>
+    <string name="web_public">Wikipedia and Microsoft Learn · Current question only</string>
+    <string name="web_long">Limit your question to 300 characters</string>
+    <string name="web_off">Turn off search</string>
+    <string name="web_save">Use Tavily</string>
+    <string name="web_help">By default, search covers Wikipedia and Microsoft Learn. Use your Tavily key for wider web search. Charges may apply. Only the current question is shared with search services. Result snippets go to your selected model.</string>
+    <string name="web_clear">Delete key and restore default search</string>
+    <string name="web_save_error">Could not save. Try again.</string>
+    <string name="web_sources">Sources · %1$d</string>
+    <string name="web_open_error">Unable to open source</string>
+    <string name="web_reload">Reload</string>
+</resources>

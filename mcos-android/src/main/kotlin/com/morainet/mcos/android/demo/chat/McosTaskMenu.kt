@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FactCheck
@@ -18,7 +17,9 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,6 +44,10 @@ import com.morainet.mcos.android.demo.ui.SettingsNavigationRow
 @Composable
 internal fun QuickTaskMenu(
     canRunSample: Boolean,
+    documentName: String?,
+    canSearch: Boolean,
+    onSearch: () -> Unit,
+    onRemoveDocument: () -> Unit,
     canAttachImage: Boolean,
     canAttachDocument: Boolean,
     onDocument: () -> Unit,
@@ -54,16 +59,21 @@ internal fun QuickTaskMenu(
 ) {
     var more by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
-    DropdownMenu(
-        expanded = true, onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(24.dp), shadowElevation = 12.dp,
-        containerColor = colors.surface, tonalElevation = 0.dp,
-        modifier = Modifier.width(244.dp),
-    ) {
-        QuickAction(Icons.Outlined.Photo, R.string.chat_attach, canAttachImage, onAttachImage)
-        QuickAction(Icons.Outlined.AttachFile, R.string.doc_attach, canAttachDocument, onDocument)
+    AgentPanel(stringResource(R.string.web_tools), onDismiss) {
+        if (documentName != null) {
+            Text(documentName, style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.web_file_hint), style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant)
+            QuickAction(Icons.Outlined.AttachFile, R.string.doc_remove, canRunSample, onRemoveDocument)
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AttachmentAction(Icons.Outlined.Photo, R.string.chat_attach, canAttachImage, onAttachImage, Modifier.weight(1f))
+                AttachmentAction(Icons.Outlined.AttachFile, R.string.doc_attach, canAttachDocument, onDocument, Modifier.weight(1f))
+            }
+            QuickAction(Icons.Outlined.Public, R.string.web_title, canSearch, onSearch)
+        }
         QuickAction(Icons.Default.BookmarkBorder, R.string.notes_title, canRunSample, onMemory)
-        SettingsDivider(inset = 18.dp)
+        SettingsDivider()
         if (!more) {
             QuickAction(Icons.Outlined.MoreHoriz, R.string.chat_more_actions, true, { more = true })
         } else {
@@ -76,12 +86,24 @@ internal fun QuickTaskMenu(
 }
 
 @Composable
+private fun AttachmentAction(icon: ImageVector, label: Int, enabled: Boolean, action: () -> Unit, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = action, enabled = enabled, modifier = modifier, shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceVariant, contentColor = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(icon, null, Modifier.size(25.dp))
+            Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+        }
+    }
+}
+
+@Composable
 private fun QuickAction(icon: ImageVector, label: Int, enabled: Boolean, action: () -> Unit) {
     DropdownMenuItem(
         text = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge) },
         leadingIcon = { Icon(icon, null, Modifier.size(22.dp)) },
         enabled = enabled, onClick = action,
-        modifier = Modifier.heightIn(min = 50.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
     )
 }
 

@@ -146,6 +146,7 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
             observations = (this["observations"] as? JsonPrimitive)?.intOrNull?.coerceAtLeast(0) ?: 0,
             firstTextMs = (this["firstTextMs"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 0..total },
             totalMs = total,
+            search = (this["search"] as? JsonObject)?.restoreSearch(),
             preview = (this["preview"] as? JsonPrimitive)?.booleanOrNull == true,
         )
     }
@@ -203,6 +204,7 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
                             info.firstTextMs?.let { put("firstTextMs", it) }
                             if (info.summary.isNotBlank()) put("summary", info.summary)
                             if (info.observations > 0) put("observations", info.observations)
+                            info.search?.let { put("search", it.json()) }
                             if (info.preview) put("preview", true)
                         })
                     }

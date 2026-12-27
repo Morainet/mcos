@@ -50,6 +50,7 @@ import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.ReplyActivity
 import com.morainet.mcos.android.demo.shell.ReplyInfo
+import com.morainet.mcos.android.demo.shell.searchKeywords
 import com.morainet.mcos.android.demo.shell.ToolCall
 import com.morainet.mcos.android.demo.shell.ToolStatus
 import kotlinx.coroutines.delay
@@ -69,6 +70,12 @@ internal fun ReplyHeader(
     val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(180), label = "Activity")
     val working = live != null || calls.any { it.status.active }
     val label = when {
+        info.search != null -> when {
+            live == null -> stringResource(R.string.web_done, info.search.sources.size)
+            info.search.sources.isEmpty() -> stringResource(R.string.web_searching)
+            info.firstTextMs == null -> stringResource(R.string.web_reading, info.search.sources.size)
+            else -> stringResource(R.string.web_writing)
+        }
         calls.any { it.status.active } -> toolHeadline(calls)
         live?.reading == true -> stringResource(R.string.reply_reading)
         live != null && info.firstTextMs != null -> stringResource(R.string.reply_writing)
@@ -136,6 +143,14 @@ internal fun ReplyHeader(
                     }.padding(start = McosSpace.xl, top = McosSpace.xs, bottom = McosSpace.xs),
                 verticalArrangement = Arrangement.spacedBy(McosSpace.lg),
             ) {
+                info.search?.let { search ->
+                    Text(stringResource(if (search.tavily) R.string.web_tavily else R.string.web_public),
+                        style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                    Text(if (search.tavily) search.query else searchKeywords(search.query), style = MaterialTheme.typography.bodyMedium)
+                    search.sources.forEachIndexed { index, source ->
+                        SourceRow(index + 1, source, compact = true)
+                    }
+                }
                 if (info.summary.isNotBlank()) {
                     Column(verticalArrangement = Arrangement.spacedBy(McosSpace.xs)) {
                         Text(stringResource(R.string.reply_summary), style = MaterialTheme.typography.titleSmall)
@@ -151,7 +166,7 @@ internal fun ReplyHeader(
                 )
                 val detail = when {
                     facts.isNotEmpty() -> facts.joinToString("   ·   ")
-                    live == null || calls.isNotEmpty() -> null
+                    info.search != null || live == null || calls.isNotEmpty() -> null
                     live.preparingTools > 0 -> stringResource(R.string.reply_pending_tools)
                     info.summary.isBlank() -> stringResource(R.string.reply_before_text)
                     else -> null

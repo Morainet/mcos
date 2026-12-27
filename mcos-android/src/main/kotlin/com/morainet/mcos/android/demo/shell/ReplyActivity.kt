@@ -9,6 +9,7 @@ data class ReplyInfo(
     val firstTextMs: Long? = null,
     val totalMs: Long? = null,
     val preview: Boolean = false,
+    val search: SearchTrace? = null,
 )
 
 /** Lives only for one request. Its ID anchors the disclosure across the first token and final answer. */

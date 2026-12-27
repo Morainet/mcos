@@ -1,0 +1,23 @@
+<resources>
+    <string name="web_chip">联网搜索 · 设置</string>
+    <string name="web_tools">添加与工具</string>
+    <string name="web_title">联网搜索</string>
+    <string name="web_file_hint">正在使用此文件。移除后可添加其他附件或联网搜索。</string>
+    <string name="web_empty">没有找到可用来源，请换个关键词再搜。</string>
+    <string name="web_error">搜索失败，请检查网络和搜索设置后重试。</string>
+    <string name="web_done">已搜索 · %1$d 个来源</string>
+    <string name="web_searching">正在联网搜索…</string>
+    <string name="web_reading">正在整理 %1$d 个来源…</string>
+    <string name="web_writing">正在根据来源回答…</string>
+    <string name="web_tavily">仅发送本次问题至 Tavily</string>
+    <string name="web_public">本次发送至维基百科和 Microsoft Learn</string>
+    <string name="web_long">请将问题缩短至 300 字以内</string>
+    <string name="web_off">关闭联网搜索</string>
+    <string name="web_save">使用 Tavily</string>
+    <string name="web_help">默认仅检索维基百科和 Microsoft Learn。使用自己的 Tavily Key 可搜索更多网站，可能消耗额度。仅发送当前问题，搜索结果摘要会交给当前模型。</string>
+    <string name="web_clear">删除密钥并恢复默认搜索</string>
+    <string name="web_save_error">保存失败，请重试</string>
+    <string name="web_sources">查看来源 · %1$d</string>
+    <string name="web_open_error">无法打开此来源</string>
+    <string name="web_reload">重新加载</string>
+</resources>

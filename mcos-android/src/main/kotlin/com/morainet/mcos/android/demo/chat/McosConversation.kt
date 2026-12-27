@@ -261,7 +261,9 @@ private fun TaskMessage(
                 }
             }
             val complete = message.useAsContext || message.replyInfo != null
-            if (message.text.isNotBlank()) {
+            if (info?.search != null && info.search.sources.isNotEmpty()) {
+                WebAnswer(message.text, info.search)
+            } else if (message.text.isNotBlank()) {
                 SelectionContainer {
                     MarkdownReply(message.text, canCopyCode = complete, streaming = live != null)
                 }

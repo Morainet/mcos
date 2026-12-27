@@ -82,7 +82,9 @@ internal fun AgentPage(
         if (focused && ui.tasksReady) vm.prepareLocalModel()
     }
     val canStart = canSwitch && ui.taskResumeAtMs == null
-    val canRun = canStart && (ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty() || ui.document != null)
+    var web by rememberSaveable(ui.activeTaskId) { mutableStateOf(false) }
+    var webSettings by remember { mutableStateOf(false) }
+    val canRun = (!web || ui.nlText.trim().length in 1..300) && canStart && (ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty() || ui.document != null)
     val context = LocalContext.current.applicationContext
     val documentQuestion = stringResource(R.string.doc_default)
     var memories by remember { mutableStateOf(false) }
@@ -125,7 +127,10 @@ internal fun AgentPage(
             val note = if (ui.document == null && ui.draftImageIds.isEmpty()) memoryCommand(ui.nlText) else null
             when {
                 note != null -> pendingNote = note
-                ui.selectedVendor.usable -> vm.agentTurn(documentQuestion)
+                ui.selectedVendor.usable -> {
+                    vm.agentTurn(documentQuestion, web, context.getString(R.string.web_empty), context.getString(R.string.web_error))
+                    web = false
+                }
                 else -> onConnectModel()
             }
         }
@@ -211,6 +216,7 @@ internal fun AgentPage(
                     compact = compact,
                     editor = editor,
                     attachment = {
+                        if (web) WebChip(ui.tavily, ui.nlText.trim().length, { webSettings = true }, { web = false })
                         ui.document?.let {
                             DocumentChip(it, canSwitch, vm::removeDocument,
                                 suggest = if (canStart && ui.nlText.isBlank()) vm::onNlTextChange else null)
@@ -256,11 +262,16 @@ internal fun AgentPage(
                             }
                         },
                         canRunSample = canStart,
+                        documentName = ui.document?.name,
+                        onRemoveDocument = { vm.removeDocument() },
+                        canSearch = canStart && ui.draftImageIds.isEmpty(),
+                        onSearch = { quickTasksOpen = false; web = true },
                         canAttachImage = canStart && remainingImageSlots > 0 && ui.document == null,
                         canAttachDocument = canStart && ui.draftImageIds.isEmpty() && ui.document == null,
                         onMemory = { quickTasksOpen = false; memories = true },
                         onDocument = {
                             quickTasksOpen = false
+                            web = false
                             documentTask = ui.activeTaskId
                             picker.launch(arrayOf(
                                 "application/pdf", "text/*", "application/json",
@@ -271,6 +282,7 @@ internal fun AgentPage(
                         onDismiss = { quickTasksOpen = false },
                         onAttachImage = {
                             quickTasksOpen = false
+                            web = false
                             imagePickerTaskId = ui.activeTaskId
                             imagePicker.launch(remainingImageSlots)
                         },
@@ -298,6 +310,7 @@ internal fun AgentPage(
             },
         )
     }
+    if (webSettings) WebSettings(ui.tavily, { webSettings = false }, vm::setSearchKey)
     if (memories) MemoriesSheet(ui.notes, ui.useNotes, vm::updateNotes) { memories = false }
     pendingNote?.let { note ->
         NoteEditor(ui.notes, "", note, { pendingNote = null }) {
