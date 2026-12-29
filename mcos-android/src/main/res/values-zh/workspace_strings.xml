@@ -82,4 +82,17 @@
     <string name="chat_draft">草稿</string>
     <string name="chat_running">进行中</string>
     <string name="workspace_sample">示例</string>
+    <string name="workspace_manage">管理对话</string>
+    <string name="workspace_pin">置顶</string>
+    <string name="workspace_unpin">取消置顶</string>
+    <string name="workspace_pinned">已置顶</string>
+    <string name="workspace_archive">归档</string>
+    <string name="workspace_archived">已归档</string>
+    <string name="workspace_restore">取消归档</string>
+    <string name="workspace_delete">删除对话</string>
+    <string name="workspace_confirm_delete">确定删除“%1$s”吗？删除后无法恢复。</string>
+    <string name="workspace_today">今天</string>
+    <string name="workspace_yesterday">昨天</string>
+    <string name="workspace_week">最近七天</string>
+    <string name="workspace_older">更早</string>
 </resources>

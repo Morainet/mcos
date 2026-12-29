@@ -221,6 +221,9 @@ data class TaskHistoryEntry(
     val title: String,
     val subtitle: String,
     val status: TaskHistoryStatus? = null,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val updatedAtMs: Long? = null,
 )
 
 enum class TaskHistoryStatus { WAITING, RUNNING, DRAFT }
@@ -583,6 +586,29 @@ class McosViewModel : ViewModel() {
         publishTaskWorkspace()
     }
 
+    internal fun manageTask(id: String, action: TaskAction) {
+        if (!taskCanSwitch()) return
+        val task = taskWorkspace.tasks.firstOrNull { it.id == id && it.visibleInHistory } ?: return
+        if (action == TaskAction.DELETE && (task.resumeAtMs != null || task.unfinished)) return
+        val replacement = when (action) {
+            TaskAction.PIN -> task.copy(pinned = true, archived = false)
+            TaskAction.UNPIN -> task.copy(pinned = false)
+            TaskAction.ARCHIVE -> task.copy(archived = true, pinned = false)
+            TaskAction.RESTORE -> task.copy(archived = false)
+            TaskAction.DELETE -> null
+        }
+        val tasks = taskWorkspace.tasks.mapNotNull { if (it.id == id) replacement else it }
+        if (replacement == null && taskWorkspace.activeId == id) {
+            agentResumeJob?.cancel()
+            val blank = SavedTask(UUID.randomUUID().toString())
+            taskWorkspace = taskWorkspace.copy(activeId = blank.id, tasks = listOf(blank) + tasks)
+            publishTaskWorkspace(activeTask = blank)
+        } else {
+            taskWorkspace = taskWorkspace.copy(tasks = tasks)
+            publishTaskWorkspace()
+        }
+    }
+
     fun searchTaskHistory(query: String) {
         _uiState.update {
             it.copy(taskSearchQuery = query, taskSearchMatches = taskSearchResults(it.taskHistory, query))
@@ -604,7 +630,7 @@ class McosViewModel : ViewModel() {
             document = state.document,
         )
         if (current == previous) return
-        taskWorkspace = taskWorkspace.withTask(current)
+        taskWorkspace = taskWorkspace.withTask(current.copy(updatedAtMs = System.currentTimeMillis()))
         publishTaskWorkspace()
     }
 
@@ -616,6 +642,9 @@ class McosViewModel : ViewModel() {
                     task.draft.trim().lineSequence().first().take(TASK_TITLE_LIMIT)
                         .ifBlank { task.document?.name ?: if (task.draftImageIds.isNotEmpty()) "Image draft" else "Untitled task" }
                 },
+                pinned = task.pinned,
+                archived = task.archived,
+                updatedAtMs = task.updatedAtMs,
                 subtitle = task.outcome?.lineSequence()?.first().orEmpty(),
                 status = when {
                     task.resumeAtMs != null -> TaskHistoryStatus.WAITING

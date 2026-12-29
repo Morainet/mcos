@@ -9,6 +9,7 @@ import com.morainet.mcos.android.demo.shell.ChatRole
 import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.shell.ReplyInfo
 import com.morainet.mcos.android.demo.shell.SavedTask
+import com.morainet.mcos.android.demo.shell.TaskAction
 import com.morainet.mcos.android.demo.shell.TaskWorkspace
 import com.morainet.mcos.android.demo.shell.TaskWorkspaceStore
 import com.morainet.mcos.android.demo.shell.ToolStatus
@@ -93,6 +94,40 @@ class McosViewModelAgentTest {
     }
 
     // ═══════════════════════════════════════════════════════════════
+
+    @Test
+    fun `pinned and archived drafts persist and deletion clears only the selected conversation`() = runBlocking {
+        vm.onNlTextChange("Alpha")
+        val alpha = vm.uiState.value.activeTaskId
+        vm.manageTask(alpha, TaskAction.PIN)
+        vm.newTask()
+        vm.onNlTextChange("Beta")
+        val beta = vm.uiState.value.activeTaskId
+        vm.manageTask(beta, TaskAction.PIN)
+        vm.manageTask(beta, TaskAction.ARCHIVE)
+        val store = TaskWorkspaceStore(secureStore)
+        withTimeout(5_000) {
+            while (store.load()?.tasks?.any { it.id == beta && it.archived } != true) delay(20)
+        }
+        val saved = requireNotNull(store.load()).tasks
+        assertTrue(saved.first { it.id == alpha }.pinned)
+        assertTrue(saved.all { it.updatedAtMs != null })
+        assertTrue(!saved.first { it.id == beta }.pinned)
+        vm.searchTaskHistory("Beta")
+        assertTrue(vm.uiState.value.taskSearchMatches.orEmpty().single().archived)
+        vm.manageTask(beta, TaskAction.RESTORE)
+        assertTrue(!vm.uiState.value.taskSearchMatches.orEmpty().single().archived)
+        vm.selectTask(beta)
+        vm.manageTask(beta, TaskAction.DELETE)
+        assertTrue(vm.uiState.value.activeTaskId != beta)
+        assertEquals("", vm.uiState.value.nlText)
+        assertTrue(vm.uiState.value.taskSearchMatches.orEmpty().isEmpty())
+        assertEquals(alpha, vm.uiState.value.taskHistory.single().id)
+        vm.selectTask(alpha)
+        assertEquals("Alpha", vm.uiState.value.nlText)
+        vm.manageTask(alpha, TaskAction.UNPIN)
+        assertTrue(!vm.uiState.value.taskHistory.single().pinned)
+    }
 
     @Test
     fun `new tasks isolate agent sessions and restore drafts and results after restart`() = runBlocking {

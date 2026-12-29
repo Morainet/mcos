@@ -2,6 +2,7 @@ package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Tune
@@ -56,7 +56,9 @@ import com.morainet.mcos.android.demo.LocalMcosDarkTheme
 import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
+import com.morainet.mcos.android.demo.shell.HistorySection
 import com.morainet.mcos.android.demo.shell.McosUiState
+import com.morainet.mcos.android.demo.shell.groupHistory
 import com.morainet.mcos.android.demo.ui.McosToolbar
 import com.morainet.mcos.android.demo.ui.McosToolbarButton
 import com.morainet.mcos.android.demo.ui.SettingsDivider
@@ -75,9 +77,11 @@ internal fun WorkspaceDrawer(
     onOpenModels: () -> Unit,
     onOpenCapabilities: () -> Unit,
     onChangeDarkTheme: (Boolean) -> Unit,
-    onRunSample: () -> Unit,
+    onManage: (String) -> Unit,
 ) {
     val dark = LocalMcosDarkTheme.current
+    val groups = remember(ui.taskHistory) { groupHistory(ui.taskHistory) }
+    val first = groups.keys.firstOrNull()
     val palette = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val drawerWidth = minOf(maxWidth * DrawerWidthFraction, DrawerMaxWidth)
@@ -138,19 +142,13 @@ internal fun WorkspaceDrawer(
                                 stringResource(R.string.workspace_capabilities), Icons.Outlined.Widgets,
                                 palette.background, palette.onSurface, onOpenCapabilities,
                             )
-                            DrawerAction(
-                                stringResource(R.string.workspace_inspection), Icons.Outlined.Description,
-                                palette.background, palette.onSurface, onRunSample,
-                                canSwitch && ui.taskResumeAtMs == null,
-                                badge = stringResource(R.string.workspace_sample),
-                            )
                             SettingsDivider(inset = 0.dp)
                             Row(
                                 Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    stringResource(R.string.workspace_recent),
+                                    stringResource(first?.title ?: R.string.workspace_recent),
                                     Modifier.weight(1f).semantics { heading() },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = palette.onSurfaceVariant,
@@ -160,7 +158,7 @@ internal fun WorkspaceDrawer(
                                 }
                             }
                         }
-                        if (ui.taskHistory.isEmpty()) {
+                        if (groups.isEmpty()) {
                             item {
                                 Text(
                                     stringResource(
@@ -173,20 +171,38 @@ internal fun WorkspaceDrawer(
                                 )
                             }
                         }
-                        items(ui.taskHistory, key = { it.id }) { task ->
-                            val current = task.id == ui.activeTaskId
-                            Text(
-                                task.title,
-                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(McosRadius.sm))
-                                    .background(if (current) palette.primaryContainer else Color.Transparent)
-                                    .semantics { selected = current }
-                                    .clickable(enabled = canSwitch) { onOpenTask(task.id) }
-                                    .padding(horizontal = 8.dp, vertical = 14.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (canSwitch) palette.onSurface else palette.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        groups.forEach { (group, tasks) ->
+                            if (group != first) {
+                                item {
+                                    Text(
+                                        stringResource(group.title),
+                                        Modifier.padding(start = 8.dp, top = 18.dp, bottom = 8.dp)
+                                            .semantics { heading() },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            items(tasks, key = { it.id }) { task ->
+                                val current = task.id == ui.activeTaskId
+                                Text(
+                                    task.title,
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(McosRadius.sm))
+                                        .background(if (current) palette.primaryContainer else Color.Transparent)
+                                        .semantics { selected = current }
+                                        .combinedClickable(
+                                            enabled = canSwitch,
+                                            onClick = { onOpenTask(task.id) },
+                                            onLongClickLabel = stringResource(R.string.workspace_manage),
+                                            onLongClick = { onManage(task.id) },
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 14.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (canSwitch) palette.onSurface else palette.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     SettingsDivider(inset = 0.dp)
@@ -238,7 +254,6 @@ private fun DrawerAction(
     color: Color,
     onClick: () -> Unit,
     enabled: Boolean = true,
-    badge: String? = null,
 ) {
     Surface(
         onClick = onClick,
@@ -255,15 +270,16 @@ private fun DrawerAction(
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            if (badge != null) {
-                Text(
-                    badge,
-                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+
         }
     }
 }
+
+private val HistorySection.title: Int
+    get() = when (this) {
+        HistorySection.PINNED -> R.string.workspace_pinned
+        HistorySection.TODAY -> R.string.workspace_today
+        HistorySection.YESTERDAY -> R.string.workspace_yesterday
+        HistorySection.WEEK -> R.string.workspace_week
+        HistorySection.OLDER -> R.string.workspace_older
+    }

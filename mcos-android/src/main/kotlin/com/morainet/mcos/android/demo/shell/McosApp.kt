@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.Notifications
@@ -52,6 +53,7 @@ import com.morainet.mcos.android.demo.chat.AgentPage
 import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
 import com.morainet.mcos.android.demo.chat.TaskLibraryPage
+import com.morainet.mcos.android.demo.chat.TaskMenu
 import com.morainet.mcos.android.demo.chat.WorkspaceDrawer
 import com.morainet.mcos.android.demo.chat.drawerGestures
 import com.morainet.mcos.android.demo.chat.rememberDrawerMotion
@@ -164,6 +166,13 @@ internal fun MCOSApp(
         val drawerOpen = page == ShellPage.MENU
         val drawer = rememberDrawerMotion(drawerOpen, drawerEnabled)
         val drawerList = rememberLazyListState()
+        var managedId by rememberSaveable { mutableStateOf<String?>(null) }
+        val manageTask: (String) -> Unit = { managedId = it }
+        if (canSwitch && managedId != null) {
+            ui.taskHistory.firstOrNull { it.id == managedId }?.let { entry ->
+                TaskMenu(entry, { managedId = null }, vm::renameTask, vm::manageTask)
+            }
+        }
         val openDrawer = {
             if (ui.taskSearchQuery.isNotEmpty()) vm.searchTaskHistory("")
             page = ShellPage.MENU
@@ -225,7 +234,7 @@ internal fun MCOSApp(
                             backToDrawer = current.parent() == ShellPage.MENU,
                             canFocusSearch = transition.currentState == EnterExitState.Visible,
                             onSearch = vm::searchTaskHistory,
-                            onRename = vm::renameTask,
+                            onManage = manageTask,
                             onNewTask = {
                                 vm.newTask()
                                 page = ShellPage.AGENT
@@ -260,6 +269,15 @@ internal fun MCOSApp(
                                     }
                                     permissionLauncher.launch(needed)
                                 })
+                            }
+                            Spacer(Modifier.height(McosSpace.xl))
+                            SettingsGroup {
+                                SettingsNavigationRow(
+                                    stringResource(R.string.workspace_inspection), Icons.Default.Description,
+                                    { page = ShellPage.AGENT; runSample() },
+                                    enabled = canSwitch && ui.taskResumeAtMs == null,
+                                    description = stringResource(R.string.workspace_inspection_detail),
+                                )
                             }
                             Spacer(Modifier.height(McosSpace.xl))
                             MarketplaceCard(
@@ -314,10 +332,7 @@ internal fun MCOSApp(
                     onOpenModels = { page = ShellPage.SETTINGS },
                     onOpenCapabilities = { page = ShellPage.TOOLS },
                     onChangeDarkTheme = onChangeDarkTheme,
-                    onRunSample = {
-                        page = ShellPage.AGENT
-                        runSample()
-                    },
+                    onManage = manageTask,
                 )
             }
         }

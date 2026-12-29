@@ -83,4 +83,17 @@
     <string name="chat_draft">Draft</string>
     <string name="chat_running">In progress</string>
     <string name="workspace_sample">Sample</string>
+    <string name="workspace_manage">Manage conversation</string>
+    <string name="workspace_pin">Pin</string>
+    <string name="workspace_unpin">Unpin</string>
+    <string name="workspace_pinned">Pinned</string>
+    <string name="workspace_archive">Archive</string>
+    <string name="workspace_archived">Archived</string>
+    <string name="workspace_restore">Unarchive</string>
+    <string name="workspace_delete">Delete conversation</string>
+    <string name="workspace_confirm_delete">Delete “%1$s”? This cannot be undone.</string>
+    <string name="workspace_today">Today</string>
+    <string name="workspace_yesterday">Yesterday</string>
+    <string name="workspace_week">Previous 7 days</string>
+    <string name="workspace_older">Older</string>
 </resources>

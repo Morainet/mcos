@@ -1,7 +1,7 @@
 package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,13 +76,18 @@ internal fun TaskLibraryPage(
     backToDrawer: Boolean,
     canFocusSearch: Boolean,
     onSearch: (String) -> Unit,
-    onRename: (String, String) -> Unit,
+    onManage: (String) -> Unit,
     onNewTask: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    var renameId by rememberSaveable { mutableStateOf<String?>(null) }
-    val entries = ui.taskSearchMatches ?: ui.taskHistory
+    var archived by rememberSaveable { mutableStateOf(false) }
+    val history = ui.taskSearchMatches ?: ui.taskHistory
+    val hasArchive = ui.taskHistory.any { it.archived }
+    val showArchive = !openForSearch && archived && hasArchive
+    val entries = remember(history, showArchive, openForSearch) {
+        history.filter { openForSearch || it.archived == showArchive }.sortedByDescending { it.pinned }
+    }
     val palette = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -193,6 +201,14 @@ internal fun TaskLibraryPage(
             )
             searchField(Modifier.fillMaxWidth().padding(bottom = 12.dp))
         }
+        if (!openForSearch && hasArchive) {
+            FilterChip(
+                selected = showArchive,
+                onClick = { archived = !showArchive },
+                label = { Text(stringResource(R.string.workspace_archived)) },
+                leadingIcon = { Icon(Icons.Outlined.Archive, null, Modifier.size(17.dp)) },
+            )
+        }
         if (!canSwitch && ui.tasksReady) {
             Text(stringResource(R.string.workspace_busy), style = MaterialTheme.typography.bodySmall)
         }
@@ -223,24 +239,15 @@ internal fun TaskLibraryPage(
                         focus.clearFocus()
                         onOpenTask(entry.id)
                     },
-                    onRename = {
+                    onManage = {
                         focus.clearFocus()
-                        renameId = entry.id
+                        onManage(entry.id)
                     },
                 )
             }
         }
     }
-    ui.taskHistory.firstOrNull { it.id == renameId }?.let { entry ->
-        RenameTaskDialog(
-            entry = entry, enabled = canSwitch,
-            onDismiss = { renameId = null },
-            onSave = { title ->
-                onRename(entry.id, title)
-                renameId = null
-            },
-        )
-    }
+
 }
 
 @Composable
@@ -251,7 +258,7 @@ private fun TaskHistoryRow(
     shape: Shape,
     showDivider: Boolean,
     onOpen: () -> Unit,
-    onRename: () -> Unit,
+    onManage: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -263,7 +270,10 @@ private fun TaskHistoryRow(
                 Row(
                     Modifier.weight(1f)
                         .semantics { selected = current }
-                        .clickable(enabled = enabled, onClick = onOpen)
+                        .combinedClickable(
+                            enabled = enabled, onClick = onOpen, onLongClick = onManage,
+                            onLongClickLabel = stringResource(R.string.workspace_manage),
+                        )
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -273,7 +283,12 @@ private fun TaskHistoryRow(
                             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(19.dp),
+                        val (icon, description) = when {
+                            entry.archived -> Icons.Outlined.Archive to stringResource(R.string.workspace_archived)
+                            entry.pinned -> Icons.Outlined.PushPin to stringResource(R.string.workspace_pinned)
+                            else -> Icons.Outlined.ChatBubbleOutline to null
+                        }
+                        Icon(icon, contentDescription = description, modifier = Modifier.size(19.dp),
                             tint = MaterialTheme.colorScheme.primary)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -291,8 +306,8 @@ private fun TaskHistoryRow(
                         )
                     }
                 }
-                IconButton(onClick = onRename, enabled = enabled) {
-                    Icon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.workspace_rename_item, entry.title), modifier = Modifier.size(20.dp))
+                IconButton(onClick = onManage, enabled = enabled) {
+                    Icon(Icons.Default.MoreHoriz, stringResource(R.string.workspace_manage), Modifier.size(20.dp))
                 }
             }
             if (showDivider) SettingsDivider(inset = 62.dp)
@@ -301,7 +316,7 @@ private fun TaskHistoryRow(
 }
 
 @Composable
-private fun RenameTaskDialog(entry: TaskHistoryEntry, enabled: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+internal fun RenameTaskDialog(entry: TaskHistoryEntry, enabled: Boolean, onDismiss: () -> Unit, onSave: (String) -> Unit) {
     var title by rememberSaveable(entry.id) { mutableStateOf(entry.title) }
     val canSave = enabled && title.isNotBlank() && title.trim() != entry.title
     val save: () -> Unit = { if (canSave) onSave(title) }

@@ -32,6 +32,9 @@ internal data class SavedTask(
     val unfinished: Boolean = false,
     val draftImageIds: List<String> = emptyList(),
     val document: ChatDocument? = null,
+    val pinned: Boolean = false,
+    val archived: Boolean = false,
+    val updatedAtMs: Long? = null,
 ) {
     val visibleInHistory: Boolean
         get() = document != null || draft.isNotBlank() || draftImageIds.isNotEmpty() || messages.isNotEmpty() || resumeAtMs != null
@@ -93,6 +96,9 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
                 ChatDocument(it.getValue("name").jsonPrimitive.content, it.getValue("text").jsonPrimitive.content,
                     it["truncated"]?.jsonPrimitive?.booleanOrNull == true, it["historyFromId"]?.jsonPrimitive?.longOrNull ?: 0)
             },
+            pinned = entry["pinned"]?.jsonPrimitive?.booleanOrNull ?: false,
+            archived = entry["archived"]?.jsonPrimitive?.booleanOrNull ?: false,
+            updatedAtMs = entry["updatedAtMs"]?.jsonPrimitive?.longOrNull,
             title = entry["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             draft = entry["draft"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             messages = messages.mapIndexedNotNull { index, value ->
@@ -173,6 +179,9 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
     private fun encodeTask(task: SavedTask): JsonObject = buildJsonObject {
         put("id", task.id)
         put("title", task.title)
+        put("pinned", task.pinned)
+        put("archived", task.archived)
+        task.updatedAtMs?.let { put("updatedAtMs", it) }
         put("draft", task.draft)
         task.document?.let { doc ->
             put("document", buildJsonObject {
