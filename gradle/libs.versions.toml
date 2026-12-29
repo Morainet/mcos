@@ -1,6 +1,6 @@
 [versions]
 agp = "9.4.1"
-kotlin = "2.5.0"
+kotlin = "2.4.21"
 composeBom = "2026.12.00"
 coroutines = "1.9.0"
 serialization = "1.7.3"
@@ -13,8 +13,7 @@ androidx-activity = "1.9.3"
 # Kotlin
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
-# Clock.now(): Instant — the spec-named type (04-plugin-sdk.md 6.5); 0.6.x is
-# the line compatible with this repo's Kotlin 2.5.0 toolchain.
+# Clock.now(): Instant — the spec-named type (04-plugin-sdk.md 6.5).
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
 
 # AndroidX
