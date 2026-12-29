@@ -1,11 +1,7 @@
 package com.morainet.mcos.android.demo.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,14 +19,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -68,17 +62,6 @@ internal fun PageDescription(description: String) {
 }
 
 @Composable
-internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(McosRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(content = content)
-    }
-}
-
-@Composable
 internal fun SettingsDivider(inset: Dp = 56.dp) {
     HorizontalDivider(
         modifier = Modifier.padding(start = inset),
@@ -96,29 +79,16 @@ internal fun SettingsNavigationRow(
     description: String? = null,
 ) {
     val palette = MaterialTheme.colorScheme
-    val foreground = if (enabled) palette.onSurface else palette.onSurfaceVariant
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .heightIn(min = 54.dp)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(McosSpace.lg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconBadge(icon, if (enabled) palette.primary else foreground, size = 30, iconSize = 16)
-        Column(Modifier.weight(1f)) {
-            Text(title, color = foreground, style = MaterialTheme.typography.bodyLarge)
-            if (description != null) {
-                Text(description, color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = palette.outline,
-            modifier = Modifier.size(18.dp),
-        )
-    }
+    SettingsItem(
+        title = title,
+        description = description,
+        enabled = enabled,
+        onClick = onClick,
+        leading = { IconBadge(icon, if (enabled) palette.primary else palette.onSurfaceVariant, size = 30, iconSize = 16) },
+        trailing = {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = palette.outline)
+        },
+    )
 }
 
 /** Section label inside a page ("ADD SERVER", "IMPORT" …). */

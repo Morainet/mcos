@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -50,6 +49,7 @@ import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.shell.McpServerUi
 import com.morainet.mcos.android.demo.shell.McpToolUi
 import com.morainet.mcos.android.demo.ui.IconBadge
+import com.morainet.mcos.android.demo.ui.McosSwitch
 import com.morainet.mcos.android.demo.ui.PageDescription
 import com.morainet.mcos.android.demo.ui.QuietField
 import com.morainet.mcos.android.demo.ui.SectionLabel
@@ -220,7 +220,7 @@ private fun McpServerCard(
                     )
                     Spacer(Modifier.width(McosSpace.sm))
                 }
-                Switch(
+                McosSwitch(
                     checked = server.enabled,
                     onCheckedChange = { vm.setMcpServerEnabled(server.id, it) },
                     enabled = !server.busy,
@@ -304,7 +304,7 @@ private fun McpToolRow(
                 Text(it, style = MaterialTheme.typography.labelSmall, color = palette.onSurfaceVariant, maxLines = 2)
             }
         }
-        Switch(
+        McosSwitch(
             checked = tool.enabled && tool.mapped,
             onCheckedChange = onToggle,
             enabled = tool.mapped && !busy,

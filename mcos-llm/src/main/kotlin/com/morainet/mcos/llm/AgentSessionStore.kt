@@ -107,7 +107,7 @@ class AgentSessionStore(
     fun get(sessionId: String): Session? = synchronized(lock) { sessions[sessionId] }
 
     /** Append one probe observation line-block; trims the log to the cap. */
-    fun recordProbe(sessionId: String, observation: String) = synchronized(lock) {
+    fun recordProbe(sessionId: String, observation: String): Unit = synchronized(lock) {
         val session = sessions[sessionId] ?: return
         session.observationLog += observation
         while (session.observationLog.size > MAX_OBSERVATIONS) {
@@ -139,7 +139,7 @@ class AgentSessionStore(
     }
 
     /** Track the coroutine running the session's active turn (for cancel). */
-    fun setActiveJob(sessionId: String, job: Job?) = synchronized(lock) {
+    fun setActiveJob(sessionId: String, job: Job?): Unit = synchronized(lock) {
         val session = sessions[sessionId] ?: return
         session.activeJob = job
         Unit
@@ -155,7 +155,7 @@ class AgentSessionStore(
      * Mark [sessionId] suspended and snapshot it through [persistence] so a
      * scheduled wake-up can resume it after process death (06 §11.4).
      */
-    fun markSuspended(sessionId: String) = synchronized(lock) {
+    fun markSuspended(sessionId: String): Unit = synchronized(lock) {
         val session = sessions[sessionId] ?: return
         session.suspended = true
         persistence.save(
@@ -175,7 +175,7 @@ class AgentSessionStore(
      * Complete a claimed resume. A new suspension or an interrupted collector
      * keeps the checkpoint; any other terminal result consumes it one-shot.
      */
-    fun finishSuspendedResume(sessionId: String, completed: Boolean) = synchronized(lock) {
+    fun finishSuspendedResume(sessionId: String, completed: Boolean): Unit = synchronized(lock) {
         val session = sessions[sessionId] ?: return
         if (!session.resuming) return
         session.resuming = false

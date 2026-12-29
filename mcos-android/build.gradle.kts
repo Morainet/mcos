@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.compose.compiler)
 }
 
@@ -9,7 +8,7 @@ android {
     // com.morainet.mcos.android so install identity and the CI artifact path
     // are unchanged by the SDK split.
     namespace = "com.morainet.mcos.android.demo"
-    compileSdk = 35
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "com.morainet.mcos.android"
@@ -28,10 +27,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {
@@ -77,6 +72,7 @@ dependencies {
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
+    implementation(libs.miuix)
     implementation(libs.commonmark.core)
     implementation(libs.commonmark.tables)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")

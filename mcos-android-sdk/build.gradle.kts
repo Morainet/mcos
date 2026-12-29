@@ -1,8 +1,9 @@
+import com.android.build.api.dsl.LibraryExtension
+import org.gradle.process.ExecOperations
 import org.gradle.api.publish.maven.MavenPublication
 
 plugins {
     alias(libs.plugins.android.library)
-    alias(libs.plugins.kotlin.android)
     // Publishes io.github.morainet:mcos-android-sdk (AAR). Shared POM
     // metadata / staging repository / signing come from the root build's
     // maven-publish convention block.
@@ -31,10 +32,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     // Publish only the release variant. AGP generates the sources jar; the
@@ -67,7 +64,7 @@ afterEvaluate {
 // this task dexes its jar with build-tools d8 and exposes the result as an
 // androidTest asset the test zips next to its plugin.json. Regenerated on
 // every build — no binary fixture is committed.
-val deviceFixtureClasspath: Configuration by configurations.creating {
+val deviceFixtureClasspath = configurations.create("deviceFixtureClasspath") {
     isCanBeConsumed = false
     isCanBeResolved = true
     // Just the fixture jar itself — its SDK/Kotlin deps resolve at runtime
@@ -77,6 +74,9 @@ val deviceFixtureClasspath: Configuration by configurations.creating {
 
 val deviceFixtureAssetsDir = layout.buildDirectory.dir("generated/deviceFixtureAssets")
 
+interface FixtureServices { @get:Inject val execOps: ExecOperations }
+val fixtureServices = objects.newInstance<FixtureServices>()
+val fixtureSdkDirectory = androidComponents.sdkComponents.sdkDirectory
 val deviceFixtureDex = tasks.register("deviceFixtureDex") {
     group = "verification"
     description = "Dex the device-isolation fixture plugin into an androidTest asset."
@@ -85,15 +85,15 @@ val deviceFixtureDex = tasks.register("deviceFixtureDex") {
     outputs.file(File(deviceFixtureAssetsDir.get().asFile, "device-fixture.dex"))
     doLast {
         val jarFile = deviceFixtureClasspath.files.single { it.extension == "jar" }
-        val d8 = File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/d8")
+        val d8 = File(fixtureSdkDirectory.get().asFile, "build-tools/${android.buildToolsVersion}/d8")
         // compileSdk is 35 (above); --lib only guides desugaring checks.
-        val androidJar = File(android.sdkDirectory, "platforms/android-35/android.jar")
+        val androidJar = File(fixtureSdkDirectory.get().asFile, "platforms/android-35/android.jar")
         dexOutDir.deleteRecursively()
         dexOutDir.mkdirs()
         // Missing-class warnings are expected: the fixture references SDK and
         // Kotlin types that resolve at runtime through the DexClassLoader's
         // parent (the app classloader).
-        exec {
+        fixtureServices.execOps.exec {
             commandLine(
                 d8.absolutePath, "--release", "--min-api", "26",
                 "--lib", androidJar.absolutePath,
@@ -107,8 +107,8 @@ val deviceFixtureDex = tasks.register("deviceFixtureDex") {
     }
 }
 
-android.sourceSets.getByName("androidTest") {
-    assets.srcDir(deviceFixtureAssetsDir)
+extensions.configure<LibraryExtension> {
+    sourceSets.getByName("androidTest").assets.directories.add(deviceFixtureAssetsDir.get().asFile.absolutePath)
 }
 tasks.matching { it.name == "mergeDebugAndroidTestAssets" }.configureEach {
     dependsOn(deviceFixtureDex)
