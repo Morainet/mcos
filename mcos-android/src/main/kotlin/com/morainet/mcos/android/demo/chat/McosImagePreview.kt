@@ -27,10 +27,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +89,13 @@ internal fun ChatImageGallery(
     onClose: () -> Unit,
 ) {
     val pager = rememberPagerState(initialPage = startIndex) { imageIds.size }
+    val currentPage = pager.currentPage
+    val zoom = key(imageIds[currentPage]) {
+        rememberSaveable(stateSaver = ChatImageTransform.Saver) { mutableStateOf(ChatImageTransform()) }
+    }
+    // Pager cells can outlive the active page. Give them the latest transform when they become active.
+    val activeZoom by rememberUpdatedState(zoom)
+    val canSwipe by remember(zoom) { derivedStateOf { !zoom.value.isZoomed } }
     val scope = rememberCoroutineScope()
     val toolbarColors = IconButtonDefaults.iconButtonColors(
         contentColor = Color.White,
@@ -106,6 +118,7 @@ internal fun ChatImageGallery(
                 state = pager,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 pageSpacing = McosSpace.md,
+                userScrollEnabled = canSwipe,
                 key = { imageIds[it] },
             ) { index ->
                 ChatImage(
@@ -114,6 +127,7 @@ internal fun ChatImageGallery(
                     label = "Image ${index + 1}",
                     sampleSize = 1,
                     modifier = Modifier.fillMaxSize().padding(horizontal = McosSpace.md),
+                    zoom = if (index == pager.currentPage) activeZoom else null,
                 )
             }
             if (imageIds.size > 1) {
@@ -153,6 +167,7 @@ private fun ChatImage(
     label: String,
     sampleSize: Int,
     modifier: Modifier,
+    zoom: MutableState<ChatImageTransform>? = null,
 ) {
     var bitmap by remember(imageId, imageStore, sampleSize) { mutableStateOf<Bitmap?>(null) }
     var loaded by remember(imageId, imageStore, sampleSize) { mutableStateOf(false) }
@@ -176,6 +191,8 @@ private fun ChatImage(
                 textAlign = TextAlign.Center,
             )
         }
+    } else if (zoom != null) {
+        ZoomableChatImage(image.asImageBitmap(), label, zoom, modifier)
     } else {
         Image(
             bitmap = image.asImageBitmap(),
