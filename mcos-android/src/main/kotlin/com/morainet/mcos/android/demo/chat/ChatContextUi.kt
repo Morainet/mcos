@@ -25,7 +25,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SuggestionChip
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +41,7 @@ import com.morainet.mcos.android.demo.shell.ChatDocument
 import com.morainet.mcos.android.demo.shell.EXCERPT_SIZE
 import com.morainet.mcos.android.demo.shell.MAX_NOTES
 import com.morainet.mcos.android.demo.shell.MAX_NOTE_LENGTH
+import com.morainet.mcos.android.demo.ui.McosSwitch
 
 @Composable
 internal fun DocumentChip(
@@ -145,7 +145,7 @@ internal fun MemoriesSheet(
     }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.notes_use), Modifier.weight(1f), style = type.bodyLarge)
-            Switch(checked = enabled, onCheckedChange = { update(notes, it) })
+            McosSwitch(checked = enabled, onCheckedChange = { update(notes, it) })
         }
         Text(stringResource(R.string.notes_explain), style = type.bodySmall, color = colors.onSurfaceVariant)
         HorizontalDivider(color = colors.outlineVariant)

@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -38,6 +37,7 @@ import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.McosViewModel
 import com.morainet.mcos.android.demo.shell.SkillUi
 import com.morainet.mcos.android.demo.ui.IconBadge
+import com.morainet.mcos.android.demo.ui.McosSwitch
 import com.morainet.mcos.android.demo.ui.PageDescription
 import com.morainet.mcos.android.demo.ui.QuietField
 import com.morainet.mcos.android.demo.ui.SectionLabel
@@ -155,7 +155,7 @@ private fun SkillCard(
                         )
                     }
                 }
-                Switch(checked = skill.enabled, onCheckedChange = onToggle)
+                McosSwitch(checked = skill.enabled, onCheckedChange = onToggle)
                 IconButton(onClick = onRemove) {
                     Icon(
                         Icons.Default.DeleteOutline,

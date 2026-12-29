@@ -59,6 +59,7 @@ import com.morainet.mcos.android.demo.ui.McosToolbar
 import com.morainet.mcos.android.demo.ui.McosToolbarBack
 import com.morainet.mcos.android.demo.ui.SettingsDivider
 import com.morainet.mcos.android.demo.ui.SettingsGroup
+import com.morainet.mcos.android.demo.ui.SettingsItem
 
 @Composable
 internal fun SettingsPage(
@@ -221,15 +222,11 @@ internal fun SettingsPage(
                 color = palette.onSurfaceVariant,
             )
             SettingsGroup {
-                Surface(
+                SettingsItem(
+                    title = stringResource(R.string.model_settings_advanced),
                     onClick = { advancedExpanded = !advancedExpanded },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    FormRow(stringResource(R.string.model_settings_advanced)) {
-                        Box(Modifier.weight(1f))
-                        DisclosureIcon(advancedExpanded)
-                    }
-                }
+                    trailing = { DisclosureIcon(advancedExpanded) },
+                )
                 if (advancedExpanded) {
                     SettingsDivider(inset = 14.dp)
                     val label = stringResource(R.string.model_settings_endpoint)

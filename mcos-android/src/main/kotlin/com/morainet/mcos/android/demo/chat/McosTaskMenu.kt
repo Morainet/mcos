@@ -1,10 +1,9 @@
 package com.morainet.mcos.android.demo.chat
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,28 +16,27 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Photo
-import androidx.compose.material3.Surface
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.LlmVendorUi
 import com.morainet.mcos.android.demo.ui.SettingsDivider
 import com.morainet.mcos.android.demo.ui.SettingsGroup
+import com.morainet.mcos.android.demo.ui.SettingsItem
 import com.morainet.mcos.android.demo.ui.SettingsNavigationRow
 
 @Composable
@@ -64,23 +62,28 @@ internal fun QuickTaskMenu(
             Text(documentName, style = MaterialTheme.typography.titleSmall)
             Text(stringResource(R.string.web_file_hint), style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant)
-            QuickAction(Icons.Outlined.AttachFile, R.string.doc_remove, canRunSample, onRemoveDocument)
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AttachmentAction(Icons.Outlined.Photo, R.string.chat_attach, canAttachImage, onAttachImage, Modifier.weight(1f))
                 AttachmentAction(Icons.Outlined.AttachFile, R.string.doc_attach, canAttachDocument, onDocument, Modifier.weight(1f))
             }
-            QuickAction(Icons.Outlined.Public, R.string.web_title, canSearch, onSearch)
         }
-        QuickAction(Icons.Default.BookmarkBorder, R.string.notes_title, canRunSample, onMemory)
-        SettingsDivider()
-        if (!more) {
-            QuickAction(Icons.Outlined.MoreHoriz, R.string.chat_more_actions, true, { more = true })
-        } else {
-            if (onStreamPreview != null) {
-                QuickAction(Icons.Default.AutoAwesome, R.string.reply_preview_title, canRunSample, onStreamPreview)
+        SettingsGroup {
+            if (documentName == null) {
+                QuickAction(Icons.Outlined.Public, R.string.web_title, canSearch, onSearch)
+            } else {
+                QuickAction(Icons.Outlined.AttachFile, R.string.doc_remove, canRunSample, onRemoveDocument)
             }
-            QuickAction(Icons.AutoMirrored.Outlined.FactCheck, R.string.workspace_inspection, canRunSample, onRunSample)
+            QuickAction(Icons.Default.BookmarkBorder, R.string.notes_title, canRunSample, onMemory)
+            SettingsDivider()
+            if (!more) {
+                QuickAction(Icons.Outlined.MoreHoriz, R.string.chat_more_actions, true, { more = true })
+            } else {
+                if (onStreamPreview != null) {
+                    QuickAction(Icons.Default.AutoAwesome, R.string.reply_preview_title, canRunSample, onStreamPreview)
+                }
+                QuickAction(Icons.AutoMirrored.Outlined.FactCheck, R.string.workspace_inspection, canRunSample, onRunSample)
+            }
         }
     }
 }
@@ -99,11 +102,14 @@ private fun AttachmentAction(icon: ImageVector, label: Int, enabled: Boolean, ac
 
 @Composable
 private fun QuickAction(icon: ImageVector, label: Int, enabled: Boolean, action: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label), style = MaterialTheme.typography.bodyLarge) },
-        leadingIcon = { Icon(icon, null, Modifier.size(22.dp)) },
-        enabled = enabled, onClick = action,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+    SettingsItem(
+        title = stringResource(label),
+        leading = {
+            Icon(icon, null, Modifier.size(22.dp),
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f))
+        },
+        enabled = enabled,
+        onClick = action,
     )
 }
 
@@ -119,23 +125,19 @@ internal fun ModelPickerSheet(
         val available = vendors.filter { it.usable }
         SettingsGroup {
             available.forEach { row ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onSelect(row.vendor.id) }.padding(McosSpace.xl),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(row.model, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            row.vendor.name,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (row.vendor.id == currentId) {
-                        Icon(Icons.Default.Check, stringResource(R.string.chat_selected),
-                            tint = MaterialTheme.colorScheme.primary)
-                    }
-                }
+                val active = row.vendor.id == currentId
+                SettingsItem(
+                    title = row.model,
+                    description = row.vendor.name,
+                    modifier = Modifier.semantics { selected = active },
+                    onClick = { onSelect(row.vendor.id) },
+                    trailing = {
+                        if (active) {
+                            Icon(Icons.Default.Check, stringResource(R.string.chat_selected),
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                    },
+                )
                 SettingsDivider()
             }
             SettingsNavigationRow(
