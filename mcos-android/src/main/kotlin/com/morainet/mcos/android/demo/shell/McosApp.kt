@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -52,6 +53,8 @@ import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
 import com.morainet.mcos.android.demo.chat.TaskLibraryPage
 import com.morainet.mcos.android.demo.chat.WorkspaceDrawer
+import com.morainet.mcos.android.demo.chat.drawerGestures
+import com.morainet.mcos.android.demo.chat.rememberDrawerMotion
 import com.morainet.mcos.android.demo.marketplace.MarketplaceCard
 import com.morainet.mcos.android.demo.marketplace.MarketplaceViewModel
 import com.morainet.mcos.android.demo.marketplace.RecipeWizardDialog
@@ -155,13 +158,27 @@ internal fun MCOSApp(
             cancelled = stringResource(R.string.inspection_cancelled),
         )
         val runSample = { vm.runInspectionTask(inspectionLabels) }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        val navigation = updateTransition(page.content, label = "shell-page")
+        val drawerEnabled = !galleryVisible && navigation.currentState == ShellPage.AGENT &&
+            page.content == ShellPage.AGENT
+        val drawerOpen = page == ShellPage.MENU
+        val drawer = rememberDrawerMotion(drawerOpen, drawerEnabled)
+        val drawerList = rememberLazyListState()
+        val openDrawer = {
+            if (ui.taskSearchQuery.isNotEmpty()) vm.searchTaskHistory("")
+            page = ShellPage.MENU
+        }
+        Surface(
+            Modifier.fillMaxSize().drawerGestures(drawer, drawerOpen, drawerEnabled) { open ->
+                if (open) openDrawer() else goBack()
+            },
+            color = MaterialTheme.colorScheme.background,
+        ) {
             val pageModifier = if (galleryVisible || page == ShellPage.MENU) {
                 Modifier.clearAndSetSemantics { invisibleToUser() }
             } else {
                 Modifier
             }
-            val navigation = updateTransition(page.content, label = "shell-page")
             navigation.WorkspacePages(pageModifier) { current ->
                 if (current == ShellPage.SETTINGS || current == ShellPage.MODEL_SETUP) {
                     SettingsPage(vm = vm, ui = ui, onBack = goBack, onUseForChat = { page = ShellPage.AGENT })
@@ -182,10 +199,7 @@ internal fun MCOSApp(
                                 vm.searchTaskHistory("")
                                 page = ShellPage.HOME_SEARCH
                             },
-                            onOpenMenu = {
-                                if (ui.taskSearchQuery.isNotEmpty()) vm.searchTaskHistory("")
-                                page = ShellPage.MENU
-                            },
+                            onOpenMenu = openDrawer,
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
                             onRunSample = runSample,
                         )
@@ -277,11 +291,13 @@ internal fun MCOSApp(
             if (galleryVisible) {
                 ChatImageGallery(previewImageIds, previewStart, imageStore, onClose = closeGallery)
             }
-            if (page == ShellPage.MENU && navigation.currentState == ShellPage.AGENT) {
+            if (drawerEnabled && (drawerOpen || drawer.visible)) {
                 WorkspaceDrawer(
+                    motion = drawer,
+                    listState = drawerList,
                     ui = ui,
                     canSwitch = canSwitch,
-                    onDismiss = goBack,
+                    onDismiss = { if (drawerOpen) goBack() },
                     onNewTask = {
                         vm.newTask()
                         page = ShellPage.AGENT
