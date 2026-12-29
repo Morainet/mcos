@@ -90,6 +90,7 @@ internal fun boundedDialogue(history: List<ChatMessage>): List<ChatMessage> {
  *        command allow-list is unchanged; a skill just steers the model toward
  *        the commands already registered (Claude-style skill packages).
  * @param allowConversationalReplies Accept plain replies in native tool-calling turns.
+ * @param directReadIds Host-approved, argument-free reads to plan locally on a fresh Agent turn.
  * @param conversationTools Optional selection for self-contained conversational requests. Null retains
  *        the full catalog, an empty set means text only, and a non-empty set describes all required reads.
  */
@@ -105,6 +106,7 @@ class LlmPlanner(
     private val skills: List<Skill> = emptyList(),
     private val allowConversationalReplies: Boolean = false,
     private val preferences: () -> String = { "" },
+    private val directReadIds: Set<String> = emptySet(),
     private val conversationTools: ((String) -> Set<String>?)? = null,
 ) {
 
@@ -354,11 +356,27 @@ class LlmPlanner(
         if (mode == PlanMode.LATENCY_TIERED) {
             return planTiered(naturalLanguage, buildToolDescriptors(catalog), extraContext, dialogue)
         }
-        // Narrow a single conversational provider only. Keep skills, memory, fallback policy,
-        // and non-conversational planning on the existing path.
-        val selection = if (allowConversationalReplies && mode == null && fallbacks.isEmpty() &&
-            memory == null && skills.isEmpty() && resolveMode(provider) == PlanMode.NATIVE_TOOL_CALL
-        ) conversationTools?.invoke(naturalLanguage) else null
+        val conversational = allowConversationalReplies && mode == null && fallbacks.isEmpty() && memory == null
+        val canNarrow = conversational && skills.isEmpty() && resolveMode(provider) == PlanMode.NATIVE_TOOL_CALL
+        val requested = if (canNarrow || (conversational && directReadIds.isNotEmpty())) {
+            conversationTools?.invoke(naturalLanguage)
+        } else null
+        // A complete match can skip model planning, never the Agent's probe checks or Runtime.
+        // A failed probe is also final for this turn: do not retry or widen the catalog.
+        if (!requested.isNullOrEmpty() && directReadIds.containsAll(requested) &&
+            requested.all { id ->
+                catalog.any { it.id == id && it.sideEffectClass == SideEffectClass.read && it.inputSchema.isEmpty() }
+            }
+        ) {
+            if (fresh) return LlmPlan(requested.map { Command(it) }, "", route = "direct-read")
+            if (!lastObservation.isNullOrBlank()) {
+                return replyWithoutTools(
+                    provider, "$naturalLanguage\n\n[Probe observations]\n$lastObservation",
+                    dialogue, onTextDelta, hasObservations = true,
+                )
+            }
+        }
+        val selection = requested.takeIf { canNarrow }
         var narrowed: List<CommandDescriptor>? = null
         if (selection != null) {
             if (selection.isEmpty() && (fresh || extraContext.isNullOrBlank())) {

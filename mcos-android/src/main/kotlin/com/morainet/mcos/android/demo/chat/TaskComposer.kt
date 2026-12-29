@@ -1,6 +1,7 @@
 package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.TextButton
+import com.morainet.mcos.android.demo.shell.ChatMessage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
-import com.morainet.mcos.android.demo.ui.McosToolbarButton
 
 @Composable
 internal fun TaskComposer(
@@ -56,7 +59,7 @@ internal fun TaskComposer(
     compact: Boolean,
     editor: FocusRequester,
     attachment: @Composable () -> Unit,
-    onOpenQuickTasks: () -> Unit,
+    onOpenQuickTasks: (() -> Unit)?,
     onTextChange: (String) -> Unit,
     onRun: () -> Unit,
     onStop: () -> Unit,
@@ -70,23 +73,29 @@ internal fun TaskComposer(
     val canAct = running || canRun
     val sendColor by animateColorAsState(
         when {
-            running -> colors.onSurface
-            canRun -> colors.primary
-            else -> colors.outline.copy(alpha = .24f)
+            running || canRun -> colors.onSurface
+            else -> colors.onSurface.copy(alpha = .12f)
         },
         label = "composerSendColor",
     )
     Surface(
         modifier = Modifier.fillMaxWidth().padding(vertical = McosSpace.md),
-        shape = RoundedCornerShape(24.dp),
-        color = colors.surfaceVariant,
+        shape = RoundedCornerShape(27.dp),
+        color = colors.surface,
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .75f)),
     ) {
         Column {
             attachment()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                McosToolbarButton(
-                    Icons.Default.Add, stringResource(R.string.composer_quick_tasks), onOpenQuickTasks,
-                )
+            Row(Modifier.fillMaxWidth().padding(3.dp), verticalAlignment = Alignment.Bottom) {
+                if (onOpenQuickTasks != null) {
+                    IconButton(onClick = onOpenQuickTasks) {
+                        Icon(
+                            Icons.Default.Add, stringResource(R.string.composer_quick_tasks),
+                            Modifier.size(35.dp).background(colors.surfaceVariant, CircleShape).padding(6.dp),
+                        )
+                    }
+                }
                 BasicTextField(
                     value = value,
                     onValueChange = { next ->
@@ -95,7 +104,8 @@ internal fun TaskComposer(
                         if (changed) onTextChange(next.text)
                     },
                     enabled = enabled,
-                    modifier = Modifier.weight(1f).focusRequester(editor).semantics { contentDescription = prompt },
+                    modifier = Modifier.weight(1f).padding(start = if (onOpenQuickTasks == null) 16.dp else 0.dp)
+                        .focusRequester(editor).semantics { contentDescription = prompt },
                     cursorBrush = SolidColor(colors.primary),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                     maxLines = if (compact) 2 else 6,
@@ -126,10 +136,14 @@ internal fun TaskComposer(
                     ) {
                         Icon(
                             if (running) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                            stringResource(if (running) R.string.composer_stop else R.string.composer_send),
+                            stringResource(when {
+                                running -> R.string.composer_stop
+                                onOpenQuickTasks == null -> R.string.message_resend
+                                else -> R.string.composer_send
+                            }),
                             tint = when {
                                 running -> colors.surface
-                                canRun -> colors.onPrimary
+                                canRun -> colors.surface
                                 else -> colors.onSurfaceVariant
                             },
                             modifier = Modifier.size(21.dp),
@@ -138,5 +152,27 @@ internal fun TaskComposer(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun EditHeading(question: ChatMessage, length: Int, cancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val title = stringResource(R.string.message_edit)
+    val detail = when {
+        question.webRequest -> stringResource(R.string.message_web_edit, length)
+        question.documentName != null -> question.documentName
+        question.imageIds.isNotEmpty() -> stringResource(R.string.message_image_count, question.imageIds.size)
+        else -> null
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp), tint = colors.primary)
+        Text(
+            if (detail == null) title else "$title · $detail",
+            Modifier.weight(1f).padding(start = 7.dp), style = MaterialTheme.typography.labelLarge,
+            color = if (question.webRequest && length > 300) colors.error else colors.primary,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = cancel) { Text(stringResource(R.string.workspace_cancel)) }
     }
 }

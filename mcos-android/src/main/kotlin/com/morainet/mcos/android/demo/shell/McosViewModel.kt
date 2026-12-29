@@ -147,6 +147,7 @@ data class McosUiState(
     val replyActivity: ReplyActivity? = null,
     val tasksReady: Boolean = false,
     val activeTaskId: String = FIRST_TASK_ID,
+    val messageVersions: Map<Long, List<Long>> = emptyMap(),
     val taskHistory: List<TaskHistoryEntry> = emptyList(),
     val taskSearchQuery: String = "",
     val taskSearchMatches: List<TaskHistoryEntry>? = null,
@@ -214,6 +215,8 @@ data class ChatMessage(
     val toolCalls: List<ToolCall> = emptyList(),
     val replyInfo: ReplyInfo? = null,
     val documentName: String? = null,
+    val variantOf: Long? = null,
+    val webRequest: Boolean = false,
 )
 
 data class TaskHistoryEntry(
@@ -404,7 +407,9 @@ class McosViewModel : ViewModel() {
         try {
             val (saved, suspendedIds) = withContext(Dispatchers.IO) { store.load() to sessions.restore().toSet() }
             val base = saved ?: TaskWorkspace()
-            nextMsgId = (base.tasks.flatMap { it.messages }.maxOfOrNull { it.id } ?: -1L) + 1
+            nextMsgId = (base.tasks.asSequence().flatMap { task ->
+                task.messages.asSequence() + task.branches.asSequence().flatMap { it.messages.asSequence() }
+            }.maxOfOrNull { it.id } ?: -1L) + 1
             taskWorkspace = base.copy(tasks = base.tasks.map { task ->
                 val resumeAt = if (task.id in suspendedIds) {
                     task.resumeAtMs ?: if (saved == null && task.id == FIRST_TASK_ID) System.currentTimeMillis() else null
@@ -505,8 +510,12 @@ class McosViewModel : ViewModel() {
         kind: ChatMessageKind = ChatMessageKind.TEXT,
         toolCalls: List<ToolCall> = emptyList(),
         documentName: String? = null,
+        webRequest: Boolean = false,
     ): Long {
-        val message = ChatMessage(nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageIds, kind, toolCalls, documentName = documentName)
+        val message = ChatMessage(
+            nextMsgId++, role, text, useAsContext, retryOfUserMessageId, imageIds, kind, toolCalls,
+            documentName = documentName, webRequest = webRequest,
+        )
         _uiState.update { st ->
             st.copy(transcript = (st.transcript + message).takeLast(MAX_LOG_LINES))
         }
@@ -658,6 +667,7 @@ class McosViewModel : ViewModel() {
                 document = activeTask.document,
                 imageError = null,
                 transcript = activeTask.messages,
+                messageVersions = activeTask.versionIds(),
                 lastAgentOutcome = activeTask.outcome,
                 taskResumeAtMs = activeTask.resumeAtMs,
                 artifacts = emptyList(),
@@ -1410,27 +1420,80 @@ class McosViewModel : ViewModel() {
         emptySearch: String = "No results. Try different keywords.",
         searchError: String = "Search failed. Check your connection and search settings.",
     ) {
+        submitTurn(documentQuestion, web, emptySearch, searchError)
+    }
+
+    internal fun versionPreviews(questionId: Long): Map<Long, VersionPreview> =
+        taskWorkspace.tasks.firstOrNull { it.id == taskWorkspace.activeId }?.versionPreviews(questionId).orEmpty()
+
+    internal fun changeVersion(questionId: Long, targetId: Long) {
+        val state = _uiState.value
+        if (!taskCanSwitch() || state.taskResumeAtMs != null) return
+        val task = taskWorkspace.tasks.first { it.id == state.activeTaskId }
+        val index = task.messages.indexOfFirst { it.id == questionId && it.role == ChatRole.USER }
+        if (index < 0) return
+        val target = task.branches.firstOrNull {
+            it.question.id == targetId && it.question.rootId == task.messages[index].rootId
+        } ?: return
+        val updated = task.replaceFrom(index, target)
+        taskWorkspace = taskWorkspace.withTask(updated)
+        publishTaskWorkspace(updated)
+    }
+
+    internal fun resend(
+        questionId: Long,
+        edited: String? = null,
+        emptySearch: String = "No results.",
+        searchError: String = "Search failed.",
+    ) {
+        val state = _uiState.value
+        val question = state.transcript.turnRequests(state.document)[questionId]?.takeIf { it.id == questionId } ?: return
+        val text = (edited ?: question.text).trim()
+        if (text.isEmpty()) return
+        submitTurn("", question.webRequest, emptySearch, searchError, question.copy(text = text))
+    }
+
+    private fun submitTurn(
+        documentQuestion: String,
+        web: Boolean,
+        emptySearch: String,
+        searchError: String,
+        revision: ChatMessage? = null,
+    ) {
         val s = _uiState.value
-        val imageIds = s.draftImageIds
+        val imageIds = revision?.imageIds ?: s.draftImageIds
         val document = s.document
-        if (!taskCanSwitch() || s.taskResumeAtMs != null || (s.nlText.isBlank() && imageIds.isEmpty() && document == null)) return
+        val prompt = revision?.text ?: s.nlText
+        if (!taskCanSwitch() || s.taskResumeAtMs != null ||
+            (prompt.isBlank() && imageIds.isEmpty() && document == null)) return
 
         val config = selectedLlmConfig()
-        if (web && (document != null || imageIds.isNotEmpty() || s.nlText.trim().length !in 1..300)) return
+        if (web && (document != null || imageIds.isNotEmpty() || prompt.trim().length !in 1..300)) return
         if (config == null && (web || document != null || imageIds.isNotEmpty() || agentBridgeOverride == null)) {
-            say(ChatRole.SYSTEM, "Connect a model in Settings to run your own tasks.")
+            if (revision == null) say(ChatRole.SYSTEM, "Connect a model in Settings to run your own tasks.")
             return
         }
 
-        val goal = s.nlText.trim().ifBlank {
+        val goal = prompt.trim().ifBlank {
             if (document != null) documentQuestion else if (imageIds.size == 1) "Describe this image." else "Describe these images."
         }
-        val history = s.transcript.dialogueHistory(document)
+        val prefix = if (revision == null) s.transcript else s.transcript.takeWhile { it.id != revision.id }
+        val history = prefix.dialogueHistory(document)
         _events.value = emptyList()
-        _uiState.update {
-            it.copy(nlText = "", draftImageIds = emptyList(), imageError = null, lastAgentOutcome = null)
+        val userMessageId = if (revision == null) {
+            _uiState.update {
+                it.copy(nlText = "", draftImageIds = emptyList(), imageError = null, lastAgentOutcome = null)
+            }
+            say(ChatRole.USER, goal, imageIds = imageIds, documentName = document?.name, webRequest = web)
+        } else {
+            val task = taskWorkspace.tasks.first { it.id == s.activeTaskId }
+            val request = revision.copy(id = nextMsgId++, variantOf = revision.rootId, webRequest = web)
+            val updated = task.replaceFrom(prefix.size, MessageBranch(listOf(request), null))
+                .copy(updatedAtMs = System.currentTimeMillis())
+            taskWorkspace = taskWorkspace.withTask(updated)
+            publishTaskWorkspace(updated)
+            request.id
         }
-        val userMessageId = say(ChatRole.USER, goal, imageIds = imageIds, documentName = document?.name)
         launchAgentWork(AgentProgress.WAITING_FOR_MODEL, requestId = userMessageId) {
             if (web) {
                 val trace = SearchTrace(goal, tavily = s.tavily)
@@ -1736,6 +1799,7 @@ class McosViewModel : ViewModel() {
                 skills = cachedSkills,
                 allowConversationalReplies = true,
                 conversationTools = ConversationTools::select,
+                directReadIds = ConversationTools.directReads,
                 preferences = ::preferences,
             ),
             runtime = agentRuntime(),

@@ -596,11 +596,49 @@ class AgentLoopTest {
         val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
         for (id in listOf("missing", "photo.enhance")) {
             val requests = mutableListOf<String>()
-            val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, select = { setOf(id) })
+            val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, select = { setOf(id) }, direct = setOf(id))
             agent.runTurn("full", "Help").toList()
             assertContains(requests.single(), "photo.stats")
             assertContains(requests.single(), "photo.enhance")
         }
+    }
+
+    @Test
+    fun `direct reads use current probe only and one answer request per turn`() = runBlocking {
+        val ids = setOf("photo.stats", "weather.today", "camera.scan")
+        val requests = mutableListOf<String>()
+        var turn = 0
+        val gateway = FakeRuntimeGateway(probeResults = { commands ->
+            turn++
+            commands.map { cmd -> CommandResult.Ok(buildJsonObject { put("value", "read-$turn-${cmd.id}") }) }
+        })
+        val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
+        val agent = conversationalAgent(gateway, requests, answer, answer,
+            select = { if (it == "single") setOf("photo.stats") else ids }, direct = ids)
+        for (query in listOf("single", "batch")) {
+            val results = agent.runTurn("same", query).toList()
+            assertIs<AgentTurnResult.Probing>(results.first())
+            assertEquals(AgentTurnResult.Answer("Done"), results.last())
+        }
+        assertEquals(listOf(listOf("photo.stats"), ids.toList()), gateway.probeCalls)
+        assertEquals(2, requests.size)
+        assertTrue(requests.none { "\"tools\":" in it })
+        assertContains(requests.first(), "read-1-photo.stats")
+        assertFalse("read-1-" in requests.last())
+        ids.forEach { assertContains(requests.last(), "read-2-$it") }
+    }
+
+    @Test
+    fun `direct probe errors do not retry or broaden the request`() = runBlocking {
+        val ids = setOf("photo.stats")
+        val requests = mutableListOf<String>()
+        val gateway = FakeRuntimeGateway(probeResults = { listOf(CommandResult.Err("DENIED", "not available")) })
+        val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Unavailable"}}]}""")
+        val agent = conversationalAgent(gateway, requests, answer, select = { ids }, direct = ids)
+        assertEquals(AgentTurnResult.Answer("Unavailable"), agent.runTurn("failed", "read").toList().last())
+        assertContains(requests.single(), "DENIED")
+        assertFalse("\"tools\":" in requests.single())
+        assertEquals(listOf(ids.toList()), gateway.probeCalls)
     }
 
     private fun conversationalAgent(
@@ -608,6 +646,7 @@ class AgentLoopTest {
         requests: MutableList<String>,
         vararg responses: HttpTransportResponse,
         select: ((String) -> Set<String>?)? = null,
+        direct: Set<String> = emptySet(),
     ): McosAgent {
         val transport = object : LlmHttpTransport {
             override suspend fun postJson(
@@ -623,7 +662,7 @@ class AgentLoopTest {
         }
         val provider = OpenAiLlmProvider(LlmConfig(apiKey = "test"), transport)
         return McosAgent(
-            LlmPlanner(provider, registry, allowConversationalReplies = true, conversationTools = select),
+            LlmPlanner(provider, registry, allowConversationalReplies = true, conversationTools = select, directReadIds = direct),
             gateway, registry,
         )
     }

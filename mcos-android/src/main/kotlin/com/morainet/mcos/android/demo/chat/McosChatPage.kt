@@ -3,6 +3,7 @@ package com.morainet.mcos.android.demo.chat
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContract
@@ -49,6 +50,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,11 +82,14 @@ internal fun AgentPage(
     onConnectModel: () -> Unit,
     onRunSample: () -> Unit,
 ) {
-    val focused = LocalWindowInfo.current.isWindowFocused
+    val window = LocalWindowInfo.current
+    val focused = window.isWindowFocused
     LaunchedEffect(focused, ui.tasksReady, ui.selectedVendor, ui.nlText.isNotBlank()) {
         if (focused && ui.tasksReady) vm.prepareLocalModel()
     }
     val canStart = canSwitch && ui.taskResumeAtMs == null
+    var editing by remember(ui.activeTaskId) { mutableStateOf<ChatMessage?>(null) }
+    var editText by remember(ui.activeTaskId) { mutableStateOf("") }
     var web by rememberSaveable(ui.activeTaskId) { mutableStateOf(false) }
     var webSettings by remember { mutableStateOf(false) }
     val canRun = (!web || ui.nlText.trim().length in 1..300) && canStart && (ui.nlText.isNotBlank() || ui.draftImageIds.isNotEmpty() || ui.document != null)
@@ -115,6 +123,30 @@ internal fun AgentPage(
     }
     val focus = LocalFocusManager.current
     val editor = remember { FocusRequester() }
+    val question = editing
+    val cancelEdit = {
+        focus.clearFocus()
+        editing = null
+        editText = ""
+    }
+    BackHandler(enabled = question != null, onBack = cancelEdit)
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(question?.id) {
+        if (question != null) {
+            // The message popup owns window focus until it has been dismissed.
+            snapshotFlow { window.isWindowFocused }.first { it }
+            editor.requestFocus()
+            withFrameNanos { }
+            keyboard?.show()
+        }
+    }
+    val resend: (Long, String?) -> Unit = { id, text ->
+        focus.clearFocus()
+        if (ui.selectedVendor.usable) {
+            vm.resend(id, text, context.getString(R.string.web_empty), context.getString(R.string.web_error))
+            cancelEdit()
+        } else onConnectModel()
+    }
     var modelPickerOpen by rememberSaveable { mutableStateOf(false) }
     val canChooseModel = canStart && !ui.agentWorking
     val openImagePreview: (List<String>, Int) -> Unit = { ids, index ->
@@ -195,6 +227,13 @@ internal fun AgentPage(
                         slow = ui.agentProgress == AgentProgress.SLOW_MODEL_RESPONSE,
                         canRestoreRequest = canStart && ui.nlText.isEmpty() && ui.draftImageIds.isEmpty(),
                         onRestoreRequest = vm::restoreRequestForEditing,
+                        versions = ui.messageVersions,
+                        document = ui.document,
+                        canRevise = canStart && !ui.agentWorking && question == null,
+                        onVersion = vm::changeVersion,
+                        previews = vm::versionPreviews,
+                        onEdit = { editing = it; editText = it.text },
+                        onRegenerate = { resend(it, null) },
                         imageStore = imageStore,
                         onOpenImages = openImagePreview,
                         modifier = feed,
@@ -207,7 +246,26 @@ internal fun AgentPage(
                 TaskProgress(stringResource(R.string.chat_waiting), spinning = false)
             }
             Box(Modifier.fillMaxWidth()) {
-                TaskComposer(
+                if (question != null) {
+                    val valid = canStart && editText.isNotBlank() && editText.trim() != question.text.trim() &&
+                        (!question.webRequest || editText.trim().length <= 300)
+                    TaskComposer(
+                        taskId = "edit-${question.id}",
+                        text = editText,
+                        enabled = canStart,
+                        canRun = valid,
+                        running = false,
+                        compact = compact,
+                        editor = editor,
+                        attachment = {
+                            EditHeading(question, editText.trim().length, cancelEdit)
+                        },
+                        onOpenQuickTasks = null,
+                        onTextChange = { editText = it },
+                        onRun = { if (valid) resend(question.id, editText.trim()) },
+                        onStop = {},
+                    )
+                } else TaskComposer(
                     taskId = ui.activeTaskId,
                     text = ui.nlText,
                     enabled = ui.tasksReady,

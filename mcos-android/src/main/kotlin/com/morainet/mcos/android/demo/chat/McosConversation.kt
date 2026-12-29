@@ -2,6 +2,12 @@ package com.morainet.mcos.android.demo.chat
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +35,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -50,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,7 +70,11 @@ import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
+import com.morainet.mcos.android.demo.shell.ChatDocument
 import com.morainet.mcos.android.demo.shell.ChatMessage
+import com.morainet.mcos.android.demo.shell.VersionPreview
+import com.morainet.mcos.android.demo.shell.rootId
+import com.morainet.mcos.android.demo.shell.turnRequests
 import com.morainet.mcos.android.demo.shell.ChatMessageKind
 import com.morainet.mcos.android.demo.shell.ChatRole
 import com.morainet.mcos.android.demo.shell.ReplyActivity
@@ -90,17 +102,32 @@ internal fun TaskConversation(
     slow: Boolean,
     canRestoreRequest: Boolean,
     onRestoreRequest: (Long) -> Unit,
+    versions: Map<Long, List<Long>>,
+    document: ChatDocument?,
+    canRevise: Boolean,
+    onVersion: (Long, Long) -> Unit,
+    previews: (Long) -> Map<Long, VersionPreview>,
+    onEdit: (ChatMessage) -> Unit,
+    onRegenerate: (Long) -> Unit,
     imageStore: ChatImageStore,
     onOpenImages: (List<String>, Int) -> Unit,
     modifier: Modifier,
 ) {
     val rows = remember(messages, activity?.id) { conversationRows(messages, activity?.id) }
+    val requests = remember(messages, document) { messages.turnRequests(document) }
+    val answered = remember(requests) {
+        requests.filter { (id, question) -> id != question.id }.values.mapTo(mutableSetOf()) { it.id }
+    }
+    val focus = LocalFocusManager.current
+    var menuId by remember { mutableStateOf<Long?>(null) }
+    BackHandler(enabled = menuId != null) { menuId = null }
     val latest = rows.last()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // The user row and live reply can arrive in the same frame.
     val requestId = rows.lastOrNull { it.role == ChatRole.USER }?.id
     LaunchedEffect(requestId) {
+        menuId = null
         if (latest.role == ChatRole.USER || activity != null) list.scrollToItem(0)
     }
     // Reverse layout follows new lines at the bottom. Inside a long response, preserve
@@ -142,15 +169,37 @@ internal fun TaskConversation(
                 } else if (message.role == ChatRole.AGENT && message.kind != ChatMessageKind.TEXT) {
                     TaskCard(message)
                 } else {
-                    val previous = rows.getOrNull(rows.lastIndex - index - 1)
                     val editRetry: (() -> Unit)? =
                         if (index == 0 && canRestoreRequest && message.retryOfUserMessageId != null) {
                             { onRestoreRequest(message.id) }
                         } else null
+                    val request = requests[message.id]
+                    val versionOwner = when {
+                        message.role == ChatRole.USER && message.id !in answered -> message
+                        message.role == ChatRole.AGENT -> request
+                        else -> null
+                    }
                     TaskMessage(
-                        message, previous?.role != ChatRole.AGENT || previous.kind != ChatMessageKind.TEXT,
+                        requests[message.id]?.takeIf { it.id == message.id } ?: message,
                         editRetry, imageStore, onOpenImages,
                         activity?.takeIf { it.id == message.id }, slow,
+                        menuOpen = menuId == message.id,
+                        toggleMenu = {
+                            focus.clearFocus()
+                            menuId = if (menuId == message.id) null else message.id
+                        },
+                        onEdit = if (request != null && canRevise) ({ menuId = null; onEdit(request) }) else null,
+                        onRegenerate = if (request != null && canRevise) ({
+                            menuId = null
+                            onRegenerate(request.id)
+                        }) else null,
+                        versionPicker = {
+                            if (versionOwner != null && activity == null) {
+                                MessageVersions(
+                                    versionOwner.id, versions[versionOwner.rootId].orEmpty(), canRevise, onVersion, previews,
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -185,27 +234,31 @@ internal fun TaskProgress(message: String, spinning: Boolean = true) {
 @Composable
 private fun TaskMessage(
     message: ChatMessage,
-    showAgentLabel: Boolean,
     onEditRetry: (() -> Unit)?,
     imageStore: ChatImageStore,
     onOpenImages: (List<String>, Int) -> Unit,
     live: ReplyActivity?,
     slow: Boolean,
+    menuOpen: Boolean,
+    toggleMenu: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onRegenerate: (() -> Unit)?,
+    versionPicker: @Composable () -> Unit,
 ) {
     when (message.role) {
-        ChatRole.USER -> Box(
-            Modifier.fillMaxWidth().padding(start = 40.dp),
-            contentAlignment = Alignment.CenterEnd,
+        ChatRole.USER -> Column(
+            Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
         ) {
+            val haptics = LocalHapticFeedback.current
+            var selecting by remember(message.id) { mutableStateOf(false) }
+            val label = stringResource(R.string.message_actions)
+            val colors = MaterialTheme.colorScheme
             Surface(
-                shape = RoundedCornerShape(
-                    topStart = McosRadius.xl,
-                    topEnd = McosRadius.xl,
-                    bottomStart = McosRadius.xl,
-                    bottomEnd = McosRadius.sm,
-                ),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 44.dp),
+                shape = RoundedCornerShape(21.dp),
+                color = colors.onSurface.copy(alpha = .065f),
+                contentColor = colors.onSurface,
             ) {
                 Column(horizontalAlignment = Alignment.End) {
                     message.documentName?.let {
@@ -230,36 +283,40 @@ private fun TaskMessage(
                             }
                         }
                     }
-                    SelectionContainer {
-                        Text(
-                            message.text,
-                            modifier = Modifier.padding(horizontal = McosSpace.xl, vertical = McosSpace.lg),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                    Text(
+                        message.text,
+                        modifier = Modifier.semantics {
+                            onLongClick(label) { toggleMenu(); true }
+                        }.pointerInput(message.id) {
+                            detectTapGestures(onLongPress = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                toggleMenu()
+                            })
+                        }.padding(horizontal = McosSpace.xl, vertical = McosSpace.lg),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    if (menuOpen) {
+                        Box(Modifier.align(Alignment.End)) {
+                            MessageMenu(message.text, toggleMenu, { toggleMenu(); selecting = true }, onEdit)
+                        }
                     }
                 }
             }
+            if (selecting) {
+                AgentDialog(stringResource(R.string.message_select), { selecting = false }) {
+                    SelectionContainer { Text(message.text) }
+                }
+            }
+            versionPicker()
         }
         ChatRole.AGENT -> Column(
             Modifier.fillMaxWidth().padding(horizontal = McosSpace.xs),
             verticalArrangement = Arrangement.spacedBy(McosSpace.xs),
         ) {
             val info = live?.info ?: message.replyInfo
-            if (info != null) {
-                ReplyHeader(message.id, info, live, slow, message.toolCalls)
-            } else if (showAgentLabel) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(McosSpace.sm),
-                ) {
-                    HaloMark(Modifier.size(24.dp))
-                    Text(
-                        stringResource(R.string.chat_brand_name),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
+            val hasActivity = live != null || message.toolCalls.isNotEmpty() || info?.search != null ||
+                info?.preview == true || !info?.summary.isNullOrBlank()
+            if (hasActivity && info != null) ReplyHeader(message.id, info, live, slow, message.toolCalls)
             val complete = message.useAsContext || message.replyInfo != null
             if (info?.search != null && info.search.sources.isNotEmpty()) {
                 WebAnswer(message.text, info.search)
@@ -268,8 +325,21 @@ private fun TaskMessage(
                     MarkdownReply(message.text, canCopyCode = complete, streaming = live != null)
                 }
             }
-            if (complete && message.text.isNotBlank()) {
-                CopyToClipboardButton(message.text, label = stringResource(R.string.chat_copy_reply))
+            if (live == null && complete && message.text.isNotBlank()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CopyToClipboardButton(message.text, stringResource(R.string.chat_copy_reply), ReplyButtonSize)
+                    if (onRegenerate != null) {
+                        IconButton(modifier = ReplyButtonSize, onClick = onRegenerate) {
+                            Icon(
+                                Icons.Outlined.Refresh, stringResource(R.string.message_regenerate),
+                                Modifier.size(19.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (!hasActivity && info != null) ReplyDetails(info)
+                    Spacer(Modifier.weight(1f))
+                    versionPicker()
+                }
             }
         }
         ChatRole.SYSTEM -> Surface(
@@ -285,7 +355,11 @@ private fun TaskMessage(
                 Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
                 Column {
                     SelectionContainer {
-                        Text(message.text, style = MaterialTheme.typography.bodySmall)
+                        val error = message.text.startsWith("Refused (COMPILE_FAILED)")
+                        Text(
+                            if (error) stringResource(R.string.message_unavailable) else message.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                     if (onEditRetry != null) {
                         TextButton(onClick = onEditRetry) { Text(stringResource(R.string.chat_retry)) }
@@ -297,7 +371,7 @@ private fun TaskMessage(
 }
 
 @Composable
-internal fun CopyToClipboardButton(text: String, label: String) {
+internal fun CopyToClipboardButton(text: String, label: String, modifier: Modifier = Modifier) {
     val clipboard = LocalClipboardManager.current
     val copiedLabel = stringResource(R.string.task_copied)
     var copied by remember(text) { mutableStateOf(false) }
@@ -313,7 +387,7 @@ internal fun CopyToClipboardButton(text: String, label: String) {
             clipboard.setText(AnnotatedString(text))
             copied = true
         },
-        modifier = Modifier.semantics {
+        modifier = modifier.semantics {
             if (copied) stateDescription = copiedLabel
             liveRegion = LiveRegionMode.Polite
         },

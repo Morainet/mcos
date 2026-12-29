@@ -96,6 +96,73 @@ class McosViewModelAgentTest {
     // ═══════════════════════════════════════════════════════════════
 
     @Test
+    fun `regeneration excludes the old response and keeps drafts and nested branches after restart`() = runBlocking {
+        suspend fun answer(prompt: String, reply: String) {
+            bridge.turnResults = flowOf(AgentTurnResult.Answer(reply))
+            startAgentTurn(prompt)
+            withTimeout(5000) { vm.uiState.first { !it.isExecuting && it.transcript.lastOrNull()?.text == reply } }
+        }
+        answer("One", "A")
+        answer("Two", "B")
+        val initial = vm.uiState.value.transcript
+        val first = initial[0].id
+        val second = initial[2].id
+        vm.onNlTextChange("unsent draft")
+        bridge.turnResults = flowOf(AgentTurnResult.Answer("B2"))
+        vm.resend(second)
+        val revised = withTimeout(5000) { vm.uiState.first { !it.isExecuting && it.transcript.last().text == "B2" } }
+        assertEquals("Two", bridge.lastMessage)
+        assertEquals(listOf(LlmChatMessage("user", "One"), LlmChatMessage("assistant", "A")), bridge.lastHistory)
+        assertEquals("unsent draft", revised.nlText)
+        val replacement = revised.transcript[2].id
+        assertEquals(listOf(second, replacement), revised.messageVersions[second])
+        vm.changeVersion(replacement, second)
+        assertEquals(initial, vm.uiState.value.transcript)
+        bridge.turnResults = flowOf(AgentTurnResult.Answer("C"))
+        vm.resend(first, "Edited")
+        val edit = withTimeout(5000) { vm.uiState.first { !it.isExecuting && it.transcript.last().text == "C" } }
+        assertTrue(bridge.lastHistory.isEmpty())
+        assertEquals(listOf("Edited", "C"), edit.transcript.map { it.text })
+        val store = TaskWorkspaceStore(secureStore)
+        withTimeout(5000) {
+            while (store.load()?.tasks?.single()?.let { it.outcome == "C" && !it.unfinished } != true) delay(20)
+        }
+        val restarted = McosViewModel().also { it.attach(TestMarketplace.deps(secureStore = secureStore)) }
+        try {
+            withTimeout(5000) { restarted.uiState.first { it.tasksReady } }
+            restarted.changeVersion(edit.transcript.first().id, first)
+            restarted.changeVersion(second, replacement)
+            assertEquals(listOf("One", "A", "Two", "B2"), restarted.uiState.value.transcript.map { it.text })
+            assertEquals("unsent draft", restarted.uiState.value.nlText)
+            assertEquals(1, restarted.uiState.value.taskHistory.size)
+        } finally {
+            restarted.viewModelScope.coroutineContext.job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `failed regeneration can return to the original answer and active work blocks replay`() = runBlocking {
+        bridge.turnResults = flowOf(AgentTurnResult.Answer("Original"))
+        startAgentTurn("Question")
+        val old = withTimeout(5000) { vm.uiState.first { !it.isExecuting && it.transcript.last().text == "Original" } }
+        val id = old.transcript.first().id
+        bridge.turnResults = flow {
+            emit(AgentTurnResult.AnswerDelta("partial"))
+            awaitCancellation()
+        }
+        vm.resend(id)
+        val pending = withTimeout(5000) { vm.uiState.first { it.streamingReply != null } }
+        val current = pending.transcript.first().id
+        vm.resend(current, "duplicate")
+        vm.changeVersion(current, id)
+        assertEquals(pending.transcript, vm.uiState.value.transcript)
+        vm.cancelAgentTurn()
+        withTimeout(5000) { vm.uiState.first { !it.isExecuting } }
+        vm.changeVersion(current, id)
+        assertEquals(old.transcript, vm.uiState.value.transcript)
+    }
+
+    @Test
     fun `batch edits keep unrelated tasks and replace a deleted active task only once`() = runBlocking {
         vm.onNlTextChange("Keep")
         val keep = vm.uiState.value.activeTaskId

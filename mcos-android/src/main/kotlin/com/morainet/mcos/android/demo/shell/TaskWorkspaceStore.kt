@@ -27,6 +27,7 @@ internal data class SavedTask(
     val title: String = "",
     val draft: String = "",
     val messages: List<ChatMessage> = emptyList(),
+    val branches: List<MessageBranch> = emptyList(),
     val outcome: String? = null,
     val resumeAtMs: Long? = null,
     val unfinished: Boolean = false,
@@ -101,42 +102,12 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
             updatedAtMs = entry["updatedAtMs"]?.jsonPrimitive?.longOrNull,
             title = entry["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             draft = entry["draft"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            messages = messages.mapIndexedNotNull { index, value ->
-                val message = value.jsonObject
-                val role = ChatRole.valueOf(message.getValue("role").jsonPrimitive.content)
-                val text = message.getValue("text").jsonPrimitive.content
-                // Older transcripts identify the final answer by its exact terminal outcome.
-                val legacyDialogue = when (role) {
-                    ChatRole.USER -> text != InspectionTask.TITLE
-                    ChatRole.AGENT -> !unfinished && index == messages.lastIndex && text == outcome
-                    ChatRole.SYSTEM -> false
-                }
-                val useAsContext = message["useAsContext"]?.jsonPrimitive?.booleanOrNull ?: legacyDialogue
-                val storedKind = message["kind"]?.jsonPrimitive?.contentOrNull
-                // A check mark alone is not evidence that an action succeeded.
-                val kind = when {
-                    role != ChatRole.AGENT || useAsContext -> ChatMessageKind.TEXT
-                    storedKind != null -> ChatMessageKind.entries.find { it.name == storedKind } ?: ChatMessageKind.TEXT
-                    !unfinished && index == messages.lastIndex && outcome != null && text == "✓ $outcome" ->
-                        ChatMessageKind.RESULT
-                    else -> ChatMessageKind.TEXT
-                }
-                val calls = if (kind == ChatMessageKind.TOOLS) message.toolCalls(text) else emptyList()
-                if (kind == ChatMessageKind.TOOLS && calls.isEmpty()) return@mapIndexedNotNull null
-                ChatMessage(
-                    id = requireNotNull(message.getValue("id").jsonPrimitive.longOrNull),
-                    role = role,
-                    text = text,
-                    documentName = message["documentName"]?.jsonPrimitive?.contentOrNull,
-                    useAsContext = useAsContext,
-                    kind = kind,
-                    toolCalls = calls,
-                    replyInfo = if (kind == ChatMessageKind.TEXT && role == ChatRole.AGENT) {
-                        (message["reply"] as? JsonObject)?.decodeReply()
-                    } else null,
-                    retryOfUserMessageId = message["retryOfUserMessageId"]?.jsonPrimitive?.longOrNull,
-                    imageIds = message.imageIds(key = "imageIds", legacyKey = "imageId"),
-                )
+            messages = decodeMessages(messages, outcome, unfinished),
+            branches = (entry["branches"] as? JsonArray).orEmpty().mapNotNull { value ->
+                val branch = value.jsonObject
+                val result = branch["outcome"]?.jsonPrimitive?.contentOrNull
+                val tail = decodeMessages(branch.getValue("messages").jsonArray, result, false)
+                if (tail.firstOrNull()?.role == ChatRole.USER) MessageBranch(tail, result) else null
             },
             outcome = outcome,
             resumeAtMs = entry["resumeAtMs"]?.jsonPrimitive?.longOrNull,
@@ -144,6 +115,47 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
             draftImageIds = entry.imageIds(key = "draftImageIds", legacyKey = "draftImageId"),
         )
     }
+
+    private fun decodeMessages(messages: JsonArray, outcome: String?, unfinished: Boolean): List<ChatMessage> =
+        messages.mapIndexedNotNull { index, value ->
+            val message = value.jsonObject
+            val role = ChatRole.valueOf(message.getValue("role").jsonPrimitive.content)
+            val text = message.getValue("text").jsonPrimitive.content
+            // Older transcripts identify the final answer by its exact terminal outcome.
+            val legacyDialogue = when (role) {
+                ChatRole.USER -> text != InspectionTask.TITLE
+                ChatRole.AGENT -> !unfinished && index == messages.lastIndex && text == outcome
+                ChatRole.SYSTEM -> false
+            }
+            val useAsContext = message["useAsContext"]?.jsonPrimitive?.booleanOrNull ?: legacyDialogue
+            val storedKind = message["kind"]?.jsonPrimitive?.contentOrNull
+            // A check mark alone is not evidence that an action succeeded.
+            val kind = when {
+                role != ChatRole.AGENT || useAsContext -> ChatMessageKind.TEXT
+                storedKind != null -> ChatMessageKind.entries.find { it.name == storedKind } ?: ChatMessageKind.TEXT
+                !unfinished && index == messages.lastIndex && outcome != null && text == "✓ $outcome" ->
+                    ChatMessageKind.RESULT
+                else -> ChatMessageKind.TEXT
+            }
+            val calls = if (kind == ChatMessageKind.TOOLS) message.toolCalls(text) else emptyList()
+            if (kind == ChatMessageKind.TOOLS && calls.isEmpty()) return@mapIndexedNotNull null
+            ChatMessage(
+                id = requireNotNull(message.getValue("id").jsonPrimitive.longOrNull),
+                role = role,
+                text = text,
+                variantOf = message["variantOf"]?.jsonPrimitive?.longOrNull,
+                webRequest = message["webRequest"]?.jsonPrimitive?.booleanOrNull ?: false,
+                documentName = message["documentName"]?.jsonPrimitive?.contentOrNull,
+                useAsContext = useAsContext,
+                kind = kind,
+                toolCalls = calls,
+                replyInfo = if (kind == ChatMessageKind.TEXT && role == ChatRole.AGENT) {
+                    (message["reply"] as? JsonObject)?.decodeReply()
+                } else null,
+                retryOfUserMessageId = message["retryOfUserMessageId"]?.jsonPrimitive?.longOrNull,
+                imageIds = message.imageIds(key = "imageIds", legacyKey = "imageId"),
+            )
+        }
 
     private fun JsonObject.decodeReply(): ReplyInfo? {
         val total = (this["durationMs"] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 } ?: return null
@@ -197,44 +209,56 @@ internal class TaskWorkspaceStore(private val secureStore: SecureStore) {
         task.outcome?.let { put("outcome", it) }
         task.resumeAtMs?.let { put("resumeAtMs", it) }
         put("unfinished", task.unfinished)
-        put("messages", buildJsonArray {
-            task.messages.forEach { message ->
+        put("messages", encodeMessages(task.messages))
+        if (task.branches.isNotEmpty()) put("branches", buildJsonArray {
+            task.branches.forEach { branch ->
                 add(buildJsonObject {
-                    put("id", message.id)
-                    put("role", message.role.name)
-                    put("kind", message.kind.name)
-                    put("text", message.text)
-                    message.documentName?.let { put("documentName", it) }
-                    put("useAsContext", message.useAsContext)
-                    message.retryOfUserMessageId?.let { put("retryOfUserMessageId", it) }
-                    message.replyInfo?.let { info ->
-                        put("reply", buildJsonObject {
-                            info.totalMs?.let { put("durationMs", it) }
-                            info.firstTextMs?.let { put("firstTextMs", it) }
-                            if (info.summary.isNotBlank()) put("summary", info.summary)
-                            if (info.observations > 0) put("observations", info.observations)
-                            info.search?.let { put("search", it.json()) }
-                            if (info.preview) put("preview", true)
-                        })
-                    }
-                    if (message.toolCalls.isNotEmpty()) {
-                        put("toolCalls", buildJsonArray {
-                            message.toolCalls.forEach { call ->
-                                add(buildJsonObject {
-                                    put("commandId", call.commandId)
-                                    put("status", call.status.name)
-                                    call.reading?.let { put("reading", it) }
-                                    call.durationMs?.let { put("durationMs", it) }
-                                })
-                            }
-                        })
-                    }
-                    if (message.imageIds.isNotEmpty()) {
-                        put("imageIds", buildJsonArray { message.imageIds.forEach { add(it) } })
-                    }
+                    branch.outcome?.let { put("outcome", it) }
+                    put("messages", encodeMessages(branch.messages))
                 })
             }
         })
+    }
+
+    private fun encodeMessages(messages: List<ChatMessage>): JsonArray = buildJsonArray {
+        messages.forEach { message ->
+            add(buildJsonObject {
+                put("id", message.id)
+                put("role", message.role.name)
+                message.variantOf?.let { put("variantOf", it) }
+                if (message.webRequest) put("webRequest", true)
+                put("kind", message.kind.name)
+                put("text", message.text)
+                message.documentName?.let { put("documentName", it) }
+                put("useAsContext", message.useAsContext)
+                message.retryOfUserMessageId?.let { put("retryOfUserMessageId", it) }
+                message.replyInfo?.let { info ->
+                    put("reply", buildJsonObject {
+                        info.totalMs?.let { put("durationMs", it) }
+                        info.firstTextMs?.let { put("firstTextMs", it) }
+                        if (info.summary.isNotBlank()) put("summary", info.summary)
+                        if (info.observations > 0) put("observations", info.observations)
+                        info.search?.let { put("search", it.json()) }
+                        if (info.preview) put("preview", true)
+                    })
+                }
+                if (message.toolCalls.isNotEmpty()) {
+                    put("toolCalls", buildJsonArray {
+                        message.toolCalls.forEach { call ->
+                            add(buildJsonObject {
+                                put("commandId", call.commandId)
+                                put("status", call.status.name)
+                                call.reading?.let { put("reading", it) }
+                                call.durationMs?.let { put("durationMs", it) }
+                            })
+                        }
+                    })
+                }
+                if (message.imageIds.isNotEmpty()) {
+                    put("imageIds", buildJsonArray { message.imageIds.forEach { add(it) } })
+                }
+            })
+        }
     }
 
     private companion object {

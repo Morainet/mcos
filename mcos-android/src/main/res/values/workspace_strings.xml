@@ -103,4 +103,19 @@
     <string name="workspace_batch_confirm">Delete the selected conversations (%1$d)? This cannot be undone.</string>
     <string name="workspace_batch_protected">Deselect running or waiting conversations before deleting.</string>
     <string name="workspace_batch_delete">Delete</string>
+    <string name="message_copy">Copy</string>
+    <string name="message_select">Select text</string>
+    <string name="message_edit">Edit message</string>
+    <string name="message_resend">Send again</string>
+    <string name="message_regenerate">Regenerate response</string>
+    <string name="message_previous">Previous version</string>
+    <string name="message_next">Next version</string>
+    <string name="message_actions">Message actions</string>
+    <string name="message_web_edit">Web search %1$d/300</string>
+    <string name="message_image_count">Images (%1$d)</string>
+    <string name="message_versions">Response versions</string>
+    <string name="message_version_label">Version %1$d</string>
+    <string name="message_no_answer">No completed response</string>
+    <string name="message_details">Response details</string>
+    <string name="message_unavailable">No answer was generated. Edit your question and send it again.</string>
 </resources>

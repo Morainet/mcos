@@ -102,4 +102,19 @@
     <string name="workspace_batch_confirm">确定删除选中的 %1$d 条对话吗？删除后无法恢复。</string>
     <string name="workspace_batch_protected">请先取消选择正在运行或等待恢复的对话，再删除。</string>
     <string name="workspace_batch_delete">删除</string>
+    <string name="message_copy">复制</string>
+    <string name="message_select">选择文本</string>
+    <string name="message_edit">编辑消息</string>
+    <string name="message_resend">重新发送</string>
+    <string name="message_regenerate">重新生成回答</string>
+    <string name="message_previous">上一个版本</string>
+    <string name="message_next">下一个版本</string>
+    <string name="message_actions">消息操作</string>
+    <string name="message_web_edit">联网搜索 %1$d/300</string>
+    <string name="message_image_count">%1$d 张图片</string>
+    <string name="message_versions">回答版本</string>
+    <string name="message_version_label">版本 %1$d</string>
+    <string name="message_no_answer">未生成完整回答</string>
+    <string name="message_details">回答详情</string>
+    <string name="message_unavailable">这次没能生成回答。你可以编辑问题后重新发送。</string>
 </resources>

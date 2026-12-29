@@ -9,7 +9,7 @@ class ConversationToolsTest {
     fun singleReadWithPresentationStillOffersTheRealTool() {
         val request = "帮我查一下这台手机现在的电量、充电状态和电池温度。请用电池工具读取，别改设置。" +
             "用表格列出实测值，然后用两三句话说明这些读数能告诉我什么、还看不出什么。"
-        listOf(request, "手机电量还有多少？", "请查询电池状态", "Check my battery level").forEach {
+        listOf(request, "查询电量", "手机还剩多少电", "手机电量还有多少？", "请查询电池状态", "Check my battery level").forEach {
             assertEquals(it, setOf("sys.device.battery"), ConversationTools.select(it))
         }
         assertEquals(setOf("sys.device.screen"), ConversationTools.select("查看屏幕分辨率"))
@@ -19,6 +19,9 @@ class ConversationToolsTest {
 
     @Test
     fun deviceBatchIncludesOnlyRequestedMeasurements() {
+        assertEquals(ConversationTools.directReads, ConversationTools.select("查询电量、屏幕亮度、屏幕分辨率和媒体音量"))
+        assertEquals(ConversationTools.directReads, ConversationTools.select("Check battery and screen resolution and media volume"))
+
         val pair = setOf("sys.device.battery", "sys.device.volume")
         assertEquals(pair, ConversationTools.select("查电量和音量"))
         assertEquals(pair, ConversationTools.select("Check battery and media volume"))
