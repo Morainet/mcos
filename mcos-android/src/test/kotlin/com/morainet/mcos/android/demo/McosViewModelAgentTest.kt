@@ -96,6 +96,37 @@ class McosViewModelAgentTest {
     // ═══════════════════════════════════════════════════════════════
 
     @Test
+    fun `batch edits keep unrelated tasks and replace a deleted active task only once`() = runBlocking {
+        vm.onNlTextChange("Keep")
+        val keep = vm.uiState.value.activeTaskId
+        vm.newTask()
+        vm.onNlTextChange("Project A")
+        val first = vm.uiState.value.activeTaskId
+        vm.manageTask(first, TaskAction.PIN)
+        vm.newTask()
+        vm.onNlTextChange("Project B")
+        val active = vm.uiState.value.activeTaskId
+        vm.searchTaskHistory("Project")
+        val ids = vm.uiState.value.taskSearchMatches.orEmpty().map { it.id }.toSet()
+        assertEquals(setOf(first, active), ids)
+        vm.manageTasks(ids, TaskAction.ARCHIVE)
+        assertTrue(vm.uiState.value.taskSearchMatches.orEmpty().all { it.archived && !it.pinned })
+        vm.manageTasks(ids, TaskAction.RESTORE)
+        assertTrue(vm.uiState.value.taskHistory.none { it.archived })
+        vm.manageTasks(ids, TaskAction.DELETE)
+        val state = vm.uiState.value
+        assertEquals(keep, state.taskHistory.single().id)
+        assertTrue(state.activeTaskId !in ids && state.activeTaskId != keep)
+        assertTrue(state.nlText.isEmpty())
+        val store = TaskWorkspaceStore(secureStore)
+        withTimeout(5_000) {
+            while (store.load()?.let { it.activeId == state.activeTaskId && it.tasks.size == 2 } != true) delay(20)
+        }
+        vm.selectTask(keep)
+        assertEquals("Keep", vm.uiState.value.nlText)
+    }
+
+    @Test
     fun `pinned and archived drafts persist and deletion clears only the selected conversation`() = runBlocking {
         vm.onNlTextChange("Alpha")
         val alpha = vm.uiState.value.activeTaskId

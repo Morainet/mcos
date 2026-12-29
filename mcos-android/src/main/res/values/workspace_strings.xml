@@ -96,4 +96,11 @@
     <string name="workspace_yesterday">Yesterday</string>
     <string name="workspace_week">Previous 7 days</string>
     <string name="workspace_older">Older</string>
+    <string name="workspace_select">Select</string>
+    <string name="workspace_selected_count">%1$d selected</string>
+    <string name="workspace_select_all">Select all</string>
+    <string name="workspace_select_none">Deselect all</string>
+    <string name="workspace_batch_confirm">Delete the selected conversations (%1$d)? This cannot be undone.</string>
+    <string name="workspace_batch_protected">Deselect running or waiting conversations before deleting.</string>
+    <string name="workspace_batch_delete">Delete</string>
 </resources>

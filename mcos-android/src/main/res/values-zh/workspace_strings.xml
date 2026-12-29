@@ -95,4 +95,11 @@
     <string name="workspace_yesterday">昨天</string>
     <string name="workspace_week">最近七天</string>
     <string name="workspace_older">更早</string>
+    <string name="workspace_select">选择</string>
+    <string name="workspace_selected_count">已选 %1$d 项</string>
+    <string name="workspace_select_all">全选</string>
+    <string name="workspace_select_none">取消全选</string>
+    <string name="workspace_batch_confirm">确定删除选中的 %1$d 条对话吗？删除后无法恢复。</string>
+    <string name="workspace_batch_protected">请先取消选择正在运行或等待恢复的对话，再删除。</string>
+    <string name="workspace_batch_delete">删除</string>
 </resources>

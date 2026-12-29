@@ -235,6 +235,7 @@ internal fun MCOSApp(
                             canFocusSearch = transition.currentState == EnterExitState.Visible,
                             onSearch = vm::searchTaskHistory,
                             onManage = manageTask,
+                            onBatch = vm::manageTasks,
                             onNewTask = {
                                 vm.newTask()
                                 page = ShellPage.AGENT

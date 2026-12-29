@@ -587,18 +587,13 @@ class McosViewModel : ViewModel() {
     }
 
     internal fun manageTask(id: String, action: TaskAction) {
+        manageTasks(setOf(id), action)
+    }
+
+    internal fun manageTasks(ids: Set<String>, action: TaskAction) {
         if (!taskCanSwitch()) return
-        val task = taskWorkspace.tasks.firstOrNull { it.id == id && it.visibleInHistory } ?: return
-        if (action == TaskAction.DELETE && (task.resumeAtMs != null || task.unfinished)) return
-        val replacement = when (action) {
-            TaskAction.PIN -> task.copy(pinned = true, archived = false)
-            TaskAction.UNPIN -> task.copy(pinned = false)
-            TaskAction.ARCHIVE -> task.copy(archived = true, pinned = false)
-            TaskAction.RESTORE -> task.copy(archived = false)
-            TaskAction.DELETE -> null
-        }
-        val tasks = taskWorkspace.tasks.mapNotNull { if (it.id == id) replacement else it }
-        if (replacement == null && taskWorkspace.activeId == id) {
+        val tasks = taskWorkspace.editedTasks(ids, action) ?: return
+        if (action == TaskAction.DELETE && taskWorkspace.activeId in ids) {
             agentResumeJob?.cancel()
             val blank = SavedTask(UUID.randomUUID().toString())
             taskWorkspace = taskWorkspace.copy(activeId = blank.id, tasks = listOf(blank) + tasks)

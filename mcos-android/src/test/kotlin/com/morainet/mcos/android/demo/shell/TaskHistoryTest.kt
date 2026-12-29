@@ -7,6 +7,20 @@ import org.junit.Test
 
 class TaskHistoryTest {
     @Test
+    fun invalidOrProtectedBatchCannotDeleteAnyConversation() {
+        val workspace = TaskWorkspace(tasks = listOf(
+            SavedTask("main", draft = "Keep"),
+            SavedTask("waiting", resumeAtMs = 1000),
+            SavedTask("running", draft = "Working", unfinished = true),
+            SavedTask("blank"),
+        ))
+        for (other in listOf("missing", "waiting", "running", "blank")) {
+            assertEquals(null, workspace.editedTasks(setOf("main", other), TaskAction.DELETE))
+        }
+        assertEquals(null, workspace.editedTasks(emptySet(), TaskAction.ARCHIVE))
+    }
+
+    @Test
     fun groupsRespectLocalMidnightAcrossDaylightSavingAndKeepLegacyEntries() {
         val zone = ZoneId.of("America/New_York")
         val today = LocalDate.of(2026, 3, 9)

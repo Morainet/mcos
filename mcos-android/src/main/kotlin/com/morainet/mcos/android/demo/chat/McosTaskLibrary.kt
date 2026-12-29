@@ -1,5 +1,6 @@
 package com.morainet.mcos.android.demo.chat
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +26,9 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,6 +63,7 @@ import com.morainet.mcos.android.demo.McosRadius
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.McosUiState
 import com.morainet.mcos.android.demo.shell.TASK_TITLE_LIMIT
+import com.morainet.mcos.android.demo.shell.TaskAction
 import com.morainet.mcos.android.demo.shell.TaskHistoryEntry
 import com.morainet.mcos.android.demo.shell.TaskHistoryStatus
 import com.morainet.mcos.android.demo.ui.McosToolbar
@@ -77,6 +81,7 @@ internal fun TaskLibraryPage(
     canFocusSearch: Boolean,
     onSearch: (String) -> Unit,
     onManage: (String) -> Unit,
+    onBatch: (Set<String>, TaskAction) -> Unit,
     onNewTask: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
@@ -88,6 +93,13 @@ internal fun TaskLibraryPage(
     val entries = remember(history, showArchive, openForSearch) {
         history.filter { openForSearch || it.archived == showArchive }.sortedByDescending { it.pinned }
     }
+    // A changed query or workspace must never carry a stale selection into another list.
+    var selection by remember(entries, canSwitch, openForSearch, ui.taskSearchQuery) {
+        mutableStateOf<Set<String>?>(null)
+    }
+    val selecting = selection != null
+    val chosen = selection.orEmpty()
+    BackHandler(enabled = selecting) { selection = null }
     val palette = MaterialTheme.colorScheme
     val keyboard = LocalSoftwareKeyboardController.current
     val windowFocused = LocalWindowInfo.current.isWindowFocused
@@ -181,13 +193,35 @@ internal fun TaskLibraryPage(
                 },
             )
         }
-        if (openForSearch) {
+        if (selecting) {
+            val all = chosen.size == entries.size
+            McosToolbar(
+                title = stringResource(R.string.workspace_selected_count, chosen.size),
+                navigation = {
+                    McosToolbarButton(Icons.Default.Close, stringResource(R.string.workspace_cancel), { selection = null })
+                },
+                actions = {
+                    TextButton(onClick = {
+                        selection = if (all) emptySet() else entries.mapTo(mutableSetOf()) { it.id }
+                    }) {
+                        Text(stringResource(if (all) R.string.workspace_select_none else R.string.workspace_select_all))
+                    }
+                },
+            )
+        } else if (openForSearch) {
             McosToolbar(navigation = backButton, actions = {}, field = { searchField(Modifier.fillMaxWidth()) })
         } else {
             McosToolbar(
                 title = stringResource(R.string.workspace_all_conversations),
                 navigation = backButton,
                 actions = {
+                    TextButton(
+                        enabled = canSwitch && entries.isNotEmpty(),
+                        onClick = {
+                            focus.clearFocus()
+                            selection = emptySet()
+                        },
+                    ) { Text(stringResource(R.string.workspace_select)) }
                     McosToolbarButton(
                         Icons.Default.Add,
                         stringResource(R.string.workspace_new_chat),
@@ -201,7 +235,7 @@ internal fun TaskLibraryPage(
             )
             searchField(Modifier.fillMaxWidth().padding(bottom = 12.dp))
         }
-        if (!openForSearch && hasArchive) {
+        if (!selecting && !openForSearch && hasArchive) {
             FilterChip(
                 selected = showArchive,
                 onClick = { archived = !showArchive },
@@ -229,7 +263,9 @@ internal fun TaskLibraryPage(
                 val top = if (index == 0) McosRadius.lg else 0.dp
                 val bottom = if (index == entries.lastIndex) McosRadius.lg else 0.dp
                 val shape = RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+                val checked = entry.id in chosen
                 TaskHistoryRow(
+                    checked = if (selecting) checked else null,
                     entry = entry,
                     current = entry.id == ui.activeTaskId,
                     enabled = canSwitch,
@@ -237,7 +273,11 @@ internal fun TaskLibraryPage(
                     showDivider = index < entries.lastIndex,
                     onOpen = {
                         focus.clearFocus()
-                        onOpenTask(entry.id)
+                        if (selecting) {
+                            selection = if (checked) chosen - entry.id else chosen + entry.id
+                        } else {
+                            onOpenTask(entry.id)
+                        }
                     },
                     onManage = {
                         focus.clearFocus()
@@ -246,12 +286,61 @@ internal fun TaskLibraryPage(
                 )
             }
         }
+        if (selecting) {
+            val protected = entries.any {
+                it.id in chosen && (it.status == TaskHistoryStatus.WAITING || it.status == TaskHistoryStatus.RUNNING)
+            }
+            BatchActions(chosen.size, showArchive, protected) { action ->
+                onBatch(chosen, action)
+                selection = null
+                if (showArchive && chosen.size == ui.taskHistory.count { it.archived }) archived = false
+            }
+        }
     }
+}
 
+@Composable
+private fun BatchActions(count: Int, archived: Boolean, protected: Boolean, apply: (TaskAction) -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    SettingsDivider(inset = 0.dp)
+    if (protected) {
+        Text(
+            stringResource(R.string.workspace_batch_protected),
+            Modifier.padding(top = 8.dp),
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(
+            enabled = count > 0,
+            onClick = { apply(if (archived) TaskAction.RESTORE else TaskAction.ARCHIVE) },
+        ) { Text(stringResource(if (archived) R.string.workspace_restore else R.string.workspace_archive)) }
+        val canDelete = count > 0 && !protected
+        TextButton(enabled = canDelete, onClick = { confirm = true }) {
+            Text(
+                stringResource(R.string.workspace_batch_delete),
+                color = if (canDelete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(.38f),
+            )
+        }
+    }
+    if (confirm) {
+        val dismiss = { confirm = false }
+        AgentDialog(
+            title = stringResource(R.string.workspace_delete),
+            dismiss = dismiss,
+            actions = {
+                DialogActions(
+                    stringResource(R.string.workspace_batch_delete), dismiss,
+                    { apply(TaskAction.DELETE) }, destructive = true,
+                )
+            },
+        ) { Text(stringResource(R.string.workspace_batch_confirm, count)) }
+    }
 }
 
 @Composable
 private fun TaskHistoryRow(
+    checked: Boolean?,
     entry: TaskHistoryEntry,
     current: Boolean,
     enabled: Boolean,
@@ -262,23 +351,25 @@ private fun TaskHistoryRow(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = if (current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        color = if (checked ?: current) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         shape = shape,
     ) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     Modifier.weight(1f)
-                        .semantics { selected = current }
+                        .semantics { selected = checked ?: current }
                         .combinedClickable(
-                            enabled = enabled, onClick = onOpen, onLongClick = onManage,
+                            enabled = enabled, onClick = onOpen, onLongClick = if (checked == null) onManage else null,
                             onLongClickLabel = stringResource(R.string.workspace_manage),
                         )
                         .padding(horizontal = 14.dp, vertical = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
+                    if (checked != null) {
+                        Checkbox(checked = checked, onCheckedChange = null, modifier = Modifier.size(36.dp))
+                    } else Box(
                         Modifier.size(36.dp)
                             .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)),
                         contentAlignment = Alignment.Center,
@@ -306,7 +397,7 @@ private fun TaskHistoryRow(
                         )
                     }
                 }
-                IconButton(onClick = onManage, enabled = enabled) {
+                if (checked == null) IconButton(onClick = onManage, enabled = enabled) {
                     Icon(Icons.Default.MoreHoriz, stringResource(R.string.workspace_manage), Modifier.size(20.dp))
                 }
             }

@@ -25,3 +25,21 @@ internal fun groupHistory(
             else -> HistorySection.OLDER
         }
     }.toSortedMap()
+
+/** Validate the entire selection before publishing a single workspace snapshot. */
+internal fun TaskWorkspace.editedTasks(ids: Set<String>, action: TaskAction): List<SavedTask>? {
+    if (ids.isEmpty()) return null
+    val targets = tasks.filter { it.id in ids && it.visibleInHistory }
+    if (targets.size != ids.size) return null
+    if (action == TaskAction.DELETE && targets.any { it.resumeAtMs != null || it.unfinished }) return null
+    return tasks.mapNotNull { task ->
+        if (task.id !in ids) return@mapNotNull task
+        when (action) {
+            TaskAction.PIN -> task.copy(pinned = true, archived = false)
+            TaskAction.UNPIN -> task.copy(pinned = false)
+            TaskAction.ARCHIVE -> task.copy(archived = true, pinned = false)
+            TaskAction.RESTORE -> task.copy(archived = false)
+            TaskAction.DELETE -> null
+        }
+    }
+}
