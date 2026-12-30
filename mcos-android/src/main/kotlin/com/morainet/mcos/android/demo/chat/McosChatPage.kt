@@ -179,10 +179,10 @@ internal fun AgentPage(
             focus.clearFocus()
             val note = if (ui.document == null && ui.draftImageIds.isEmpty()) memoryCommand(ui.nlText) else null
             val control = if (!web && ui.document == null && ui.draftImageIds.isEmpty()) {
-                PhoneCommand.parse(ui.nlText)
+                PhoneCommand.local(ui.nlText, ui.selectedVendor.usable)
             } else null
             when {
-                control == PhoneCommand.InvalidLevel || (control != null && !ui.selectedVendor.usable) -> pendingControl = control
+                control != null -> pendingControl = control
                 note != null -> pendingNote = note
                 ui.selectedVendor.usable -> {
                     vm.agentTurn(documentQuestion, web, context.getString(R.string.web_empty), context.getString(R.string.web_error))

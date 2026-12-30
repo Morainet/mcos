@@ -22,10 +22,14 @@ internal enum class PhoneTool(val id: String, val description: String) {
     OPEN("phone.open", "Launch an app by its exact display name (e.g. 计算器 or Calculator), or open a system " +
         "settings page: settings, bluetooth, wifi, network, display, sound, apps. Does not toggle switches."),
     VOLUME("phone.volume", "Set media volume to an absolute percentage from 0 to 100. Not alarm or ringtone."),
-    BRIGHTNESS("phone.brightness", "Set manual display brightness by percentage (5 to 100). Disables auto brightness.");
+    BRIGHTNESS("phone.brightness", "Set manual display brightness by percentage (5 to 100). Disables auto brightness."),
+    VOLUME_DELTA("phone.adjust_volume", "Change media volume by signed native steps (-10 to 10, nonzero). Use +1 or -1 for a little."),
+    LIGHT_DELTA("phone.adjust_brightness", "Change brightness by signed percentage points (-100 to 100, nonzero). Use +10 or -10 for a little. Disables auto brightness.");
 
-    private val field get() = if (this == OPEN) "label" else "percent"
-    private val minimum get() = if (this == BRIGHTNESS) 5 else 0
+    private val relative get() = this == VOLUME_DELTA || this == LIGHT_DELTA
+    private val field get() = if (this == OPEN) "label" else if (relative) "delta" else "percent"
+    private val maximum get() = if (this == VOLUME_DELTA) 10 else 100
+    private val minimum get() = if (relative) -maximum else if (this == BRIGHTNESS) 5 else 0
 
     fun entry() = CommandManifestEntry(
         id = id, version = "1.0.0", title = id, description = description,
@@ -40,7 +44,7 @@ internal enum class PhoneTool(val id: String, val description: String) {
                     } else {
                         put("type", "integer")
                         put("minimum", minimum)
-                        put("maximum", 100)
+                        put("maximum", maximum)
                     }
                 })
             })
@@ -58,7 +62,8 @@ internal enum class PhoneTool(val id: String, val description: String) {
             return PhoneCommand.Open(label)
         }
         val percent = input.intOrNull ?: return null
-        if (input.isString || percent !in minimum..100) return null
+        if (input.isString || percent !in minimum..maximum) return null
+        if (relative) return if (percent == 0) null else PhoneCommand.Adjust(this == LIGHT_DELTA, percent)
         return PhoneCommand.Level(this == BRIGHTNESS, percent)
     }
 }

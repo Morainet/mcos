@@ -54,6 +54,7 @@ internal object ConversationTools {
         val suffix = (parts[2] + parts[4]).trim()
         val tool = when (val action = PhoneCommand.parse(suffix)) {
             is PhoneCommand.Open -> PhoneTool.OPEN
+            is PhoneCommand.Adjust -> if (action.brightness) PhoneTool.LIGHT_DELTA else PhoneTool.VOLUME_DELTA
             is PhoneCommand.Level -> if (action.brightness) PhoneTool.BRIGHTNESS else PhoneTool.VOLUME
             else -> if (Regex("(?i)(open|launch) [a-z0-9 ._-]{1,32}").matches(suffix)) PhoneTool.OPEN else return null
         }

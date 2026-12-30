@@ -156,7 +156,7 @@ private fun ApprovalDialog(
 
 private fun phoneWarning(id: String?) = when (id) {
     "phone.open" -> R.string.control_open_warning
-    "phone.volume" -> R.string.control_volume_warning
-    "phone.brightness" -> R.string.control_light_warning
+    "phone.volume", "phone.adjust_volume" -> R.string.control_volume_warning
+    "phone.brightness", "phone.adjust_brightness" -> R.string.control_light_warning
     else -> null
 }

@@ -26,4 +26,13 @@
     <string name="control_plan_media">Set media volume to %1$d%%</string>
     <string name="control_plan_light">Disable adaptive brightness and set brightness to %1$d%%</string>
     <string name="control_done">Sent to Android · %1$s</string>
+    <string name="control_adjust_media">Media volume %1$+d steps</string>
+    <string name="control_adjust_light">Brightness %1$+d percentage points</string>
+    <string name="control_undo_hint">Only the latest adjustment within five minutes can be undone. Changed settings are preserved.</string>
+    <string name="control_undo_missing">No recent adjustment to undo, or the setting has changed.</string>
+    <string name="control_auto_done">Automatic brightness restored.</string>
+    <string name="control_restore_auto">Restore automatic brightness</string>
+    <string name="control_restore_volume">Restore media volume to %1$d/%2$d</string>
+    <string name="control_unchanged">Target or limit reached. Settings are unchanged.</string>
+    <string name="assistant_adjust">媒体音量调低一档</string>
 </resources>

@@ -35,7 +35,7 @@ internal fun AssistantSheet(enabled: Boolean, dismiss: () -> Unit, onScreen: () 
                 enabled = enabled && typing && draft.isEmpty(), onClick = onScreen,
             )
             listOf(
-                R.string.calendar_example, R.string.assistant_calc, R.string.assistant_status, R.string.assistant_bt, R.string.assistant_multi,
+                R.string.calendar_example, R.string.assistant_adjust, R.string.assistant_calc, R.string.assistant_status, R.string.assistant_bt, R.string.assistant_multi,
             ).forEach { id ->
                 val example = stringResource(id)
                 SettingsItem(title = example, enabled = enabled && typing && draft.isEmpty(), onClick = { draft = example })

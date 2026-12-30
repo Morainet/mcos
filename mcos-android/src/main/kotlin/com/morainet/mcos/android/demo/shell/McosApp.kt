@@ -58,7 +58,9 @@ import com.morainet.mcos.android.demo.chat.TaskLibraryPage
 import com.morainet.mcos.android.demo.chat.TaskMenu
 import com.morainet.mcos.android.demo.chat.WorkspaceDrawer
 import com.morainet.mcos.android.demo.chat.drawerGestures
+import com.morainet.mcos.android.demo.chat.PhoneConfirmation
 import com.morainet.mcos.android.demo.chat.rememberDrawerMotion
+import com.morainet.mcos.android.demo.control.PhoneCommand
 import com.morainet.mcos.android.demo.marketplace.MarketplaceCard
 import com.morainet.mcos.android.demo.marketplace.MarketplaceViewModel
 import com.morainet.mcos.android.demo.marketplace.RecipeWizardDialog
@@ -103,6 +105,8 @@ internal fun MCOSApp(
         calendarMissing = stringResource(R.string.calendar_missing),
         phoneDone = stringResource(R.string.control_done),
         openPhone = stringResource(R.string.control_plan_open),
+        adjustMedia = stringResource(R.string.control_adjust_media),
+        adjustLight = stringResource(R.string.control_adjust_light),
         setMedia = stringResource(R.string.control_plan_media),
         setBrightness = stringResource(R.string.control_plan_light),
         stopped = stringResource(R.string.reply_stopped),
@@ -355,6 +359,16 @@ internal fun MCOSApp(
             }
         }
 
+        var assistantRequest by remember { mutableStateOf<String?>(null) }
+        assistantRequest?.let { request ->
+            val command = remember(request) { PhoneCommand.local(request, ui.selectedVendor.usable) }
+            if (command != null && ui.nlText == request) {
+                PhoneConfirmation(command, request, { assistantRequest = null }) {
+                    assistantRequest = null
+                    vm.confirmPhoneCommand(context, ui.activeTaskId, request, command)
+                }
+            } else LaunchedEffect(request) { assistantRequest = null }
+        }
         if (assist && ui.pendingConfirmation == null && ui.pendingAgentPlan == null) {
             AssistantSheet(canSwitch, closeAssist, onScreen = {
                 closeAssist()
@@ -367,7 +381,11 @@ internal fun MCOSApp(
                     page = ShellPage.AGENT
                     vm.newTask()
                     vm.onNlTextChange(request)
-                    if (ui.selectedVendor.usable) vm.agentTurn() else page = ShellPage.MODEL_SETUP
+                    when {
+                        PhoneCommand.local(request, ui.selectedVendor.usable) != null -> assistantRequest = request
+                        ui.selectedVendor.usable -> vm.agentTurn()
+                        else -> page = ShellPage.MODEL_SETUP
+                    }
                 }
             }
         }

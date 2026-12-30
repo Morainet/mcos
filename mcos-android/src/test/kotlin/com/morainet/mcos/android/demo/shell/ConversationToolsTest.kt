@@ -11,6 +11,7 @@ class ConversationToolsTest {
         assertEquals(setOf("sys.device.battery", "sys.device.volume"), task.reads)
         assertEquals("phone.open", task.action)
         assertEquals("phone.volume", ConversationTools.readThenAct("先查电量然后把音量调到30%")?.action)
+        assertEquals("phone.adjust_volume", ConversationTools.readThenAct("先查电量再把媒体音量调高一点")?.action)
         assertNull(ConversationTools.readThenAct("先查电量再把音量调到120%"))
         assertNull(ConversationTools.readThenAct("先发送消息，再打开计算器"))
         assertNull(ConversationTools.readThenAct("先查电量，再发给别人"))

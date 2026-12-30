@@ -26,4 +26,13 @@
     <string name="control_plan_media">将媒体音量调至 %1$d%%</string>
     <string name="control_plan_light">关闭自动亮度，将屏幕亮度调至 %1$d%%</string>
     <string name="control_done">已向系统提交操作 · %1$s</string>
+    <string name="control_adjust_media">媒体音量 %1$+d 档</string>
+    <string name="control_adjust_light">屏幕亮度 %1$+d 个百分点</string>
+    <string name="control_undo_hint">只能撤销 5 分钟内的最近一次调节。系统值已变动时不会覆盖。</string>
+    <string name="control_undo_missing">没有可撤销的调节，或系统值已变化。</string>
+    <string name="control_auto_done">已恢复自动亮度。</string>
+    <string name="control_restore_auto">恢复自动亮度</string>
+    <string name="control_restore_volume">恢复媒体音量至 %1$d/%2$d 档</string>
+    <string name="control_unchanged">已达到目标或系统调节边界，未更改设置。</string>
+    <string name="assistant_adjust">媒体音量调低一档</string>
 </resources>

@@ -201,6 +201,8 @@ internal data class ReplyFeedback(
     val calendarMissing: String = "Specify an event, future date and time, and reminder lead time.",
     val phoneDone: String = "Action submitted to Android: %s",
     val openPhone: String = "Open %s",
+    val adjustMedia: String = "Media volume %+d steps",
+    val adjustLight: String = "Brightness %+d percentage points",
     val setMedia: String = "Set media volume to %d%%",
     val setBrightness: String = "Set manual brightness to %d%%",
     val stopped: String = "Task stopped",
@@ -2121,6 +2123,10 @@ class McosViewModel : ViewModel() {
         val tool = PhoneTool.entries.find { it.id == invoke.id }
         return when (val action = tool?.decode(invoke.args)) {
             is PhoneCommand.Open -> feedback.openPhone.format(action.label)
+            is PhoneCommand.Adjust -> {
+                val template = if (action.brightness) feedback.adjustLight else feedback.adjustMedia
+                template.format(action.delta)
+            }
             is PhoneCommand.Level -> {
                 val template = if (action.brightness) feedback.setBrightness else feedback.setMedia
                 template.format(action.percent)
