@@ -101,6 +101,16 @@
     <string name="tool_other">Extension tool</string>
     <string name="reading_connected">Connected</string>
     <string name="reading_offline">Disconnected</string>
+    <string name="tool_fields">Results · %1$d</string>
+    <string name="tool_field_wifi">Wi-Fi</string>
+    <string name="tool_field_record">Record ID</string>
+    <string name="tool_field_charge">Charging status</string>
+    <string name="tool_field_temperature">Temperature</string>
+    <string name="tool_field_ring">Ringtone</string>
+    <string name="tool_field_alarm">Alarm</string>
+    <string name="device_battery">Battery</string>
+    <string name="device_resolution">Resolution</string>
+    <string name="device_media_volume">Media volume</string>
     <string name="reading_charging">Charging</string>
     <string name="reading_full">Fully charged</string>
     <string name="reading_not_charging">Not charging</string>

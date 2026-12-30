@@ -101,6 +101,16 @@
     <string name="tool_other">扩展工具</string>
     <string name="reading_connected">已连接</string>
     <string name="reading_offline">未连接</string>
+    <string name="tool_fields">已获取 %1$d 项结果</string>
+    <string name="tool_field_wifi">Wi-Fi</string>
+    <string name="tool_field_record">记录编号</string>
+    <string name="tool_field_charge">充电状态</string>
+    <string name="tool_field_temperature">温度</string>
+    <string name="tool_field_ring">铃声音量</string>
+    <string name="tool_field_alarm">闹钟音量</string>
+    <string name="device_battery">电池电量</string>
+    <string name="device_resolution">屏幕分辨率</string>
+    <string name="device_media_volume">媒体音量</string>
     <string name="reading_charging">正在充电</string>
     <string name="reading_full">已充满</string>
     <string name="reading_not_charging">未充电</string>

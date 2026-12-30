@@ -23,6 +23,8 @@ data class ToolCall(
 /** One agent work segment. Runtime indices restart at zero for each execution. */
 internal class ToolCallTracker(private val publish: (List<ToolCall>) -> Unit) {
     private var calls = emptyList<ToolCall>()
+    fun displayedFields(): List<String> = resultFields(calls).flatMap { it.sources }
+
     var lastProbeFailed = false
         private set
     private val steps = mutableMapOf<Pair<String, Int>, Int>()

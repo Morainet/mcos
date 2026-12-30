@@ -1800,6 +1800,7 @@ class McosViewModel : ViewModel() {
                 allowConversationalReplies = true,
                 conversationTools = ConversationTools::select,
                 directReadIds = ConversationTools.directReads,
+                displayedFields = { toolTracker?.displayedFields().orEmpty() },
                 preferences = ::preferences,
             ),
             runtime = agentRuntime(),

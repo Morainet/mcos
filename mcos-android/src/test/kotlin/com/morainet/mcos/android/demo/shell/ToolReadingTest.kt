@@ -5,6 +5,7 @@ import com.morainet.mcos.runtime.core.api.RuntimeEvent
 import com.morainet.mcos.sdk.CommandResult
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -39,6 +40,36 @@ class ToolReadingTest {
         }
         assertNull(toolReading(id, Json.parseToJsonElement("""{"chargeStatus":"arbitrary"}""")))
         assertEquals("""{"charging":true}""", legacyReading(id, """$id → {"charging":true}""").toString())
+    }
+
+    @Test
+    fun snapshotKeepsZeroAndOnlyTheLastResultForEachDeviceTool() {
+        fun sample(id: String, json: String) = ToolCall(
+            id, ToolStatus.SUCCEEDED, reading = toolReading(id, Json.parseToJsonElement(json)),
+        )
+        val battery = sample("sys.device.battery", """{"percent":83}""")
+        val screen = sample("sys.device.screen", """{"widthPx":1080,"heightPx":2400}""")
+        val silent = sample("sys.device.volume", """{"music":0}""")
+        val all = listOf(battery, screen, silent)
+        fun values(calls: List<ToolCall>) = resultFields(calls).map { it.value.text }
+        assertEquals(listOf("83%", "1080 × 2400 px", "0%"), values(all))
+        assertEquals(values(all), values(listOf(battery) + all))
+        assertEquals(values(all.drop(1)), values(all + battery.copy(status = ToolStatus.FAILED)))
+        assertEquals(listOf("83%"), values(listOf(battery, battery)))
+        assertEquals(listOf("83%"), values(listOf(battery, silent.copy(reading = null))))
+        assertEquals(emptyList<String>(), values(all + silent.copy(status = ToolStatus.RUNNING)))
+        assertEquals(values(all), values(all + ToolCall("record.export", ToolStatus.SUCCEEDED)))
+    }
+
+    @Test
+    fun commonResultFieldsExcludeSensitiveAndUnknownData() {
+        val raw = Json.parseToJsonElement("""{"record":"R_47","connected":true,"ssid":"private"}""").jsonObject
+        val calls = listOf("sys.device.wifi", "record.latest_completed", "custom").map {
+            ToolCall(it, ToolStatus.SUCCEEDED, reading = raw)
+        }
+        val fields = resultFields(calls)
+        assertEquals(listOf("sys.device.wifi.connected", "record.latest_completed.record"), fields.flatMap { it.sources })
+        assertEquals("R_47", fields.last().value.text)
     }
 
     @Test

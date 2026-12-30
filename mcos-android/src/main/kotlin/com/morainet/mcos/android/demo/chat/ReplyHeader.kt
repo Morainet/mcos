@@ -51,6 +51,7 @@ import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.shell.ReplyActivity
 import com.morainet.mcos.android.demo.shell.ReplyInfo
 import com.morainet.mcos.android.demo.shell.searchKeywords
+import com.morainet.mcos.android.demo.shell.resultFields
 import com.morainet.mcos.android.demo.shell.ToolCall
 import com.morainet.mcos.android.demo.shell.ToolStatus
 import kotlinx.coroutines.delay
@@ -68,6 +69,7 @@ internal fun ReplyHeader(
     val disclosure = rememberChatDisclosure(id)
     val expanded = disclosure.expanded
     val angle by animateFloatAsState(if (expanded) 180f else 0f, tween(180), label = "Activity")
+    val fields = remember(calls) { resultFields(calls) }
     val working = live != null || calls.any { it.status.active }
     val label = when {
         info.search != null -> when {
@@ -84,6 +86,8 @@ internal fun ReplyHeader(
         live != null && slow -> stringResource(R.string.reply_slow)
         live != null && info.summary.isNotBlank() -> stringResource(R.string.reply_thinking)
         live != null -> stringResource(R.string.reply_compose)
+        fields.isNotEmpty() && calls.all { it.status == ToolStatus.SUCCEEDED } ->
+            stringResource(R.string.tool_fields, fields.size)
         calls.isNotEmpty() -> toolHeadline(calls)
         info.summary.isNotBlank() -> stringResource(R.string.reply_summary)
         else -> stringResource(R.string.chat_brand_name)
@@ -120,16 +124,16 @@ internal fun ReplyHeader(
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (live != null && calls.isNotEmpty() && !live.reading && calls.none { it.status.active }) {
-                val reading = calls.singleOrNull()?.takeIf {
-                    !expanded && it.status == ToolStatus.SUCCEEDED && info.firstTextMs == null
-                }?.detail()
+            if (live != null && fields.isEmpty() && calls.isNotEmpty() && !live.reading && calls.none { it.status.active }) {
                 Text(
-                    reading ?: toolHeadline(calls), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
+                    toolHeadline(calls), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             } else if (live != null && info.firstTextMs == null) WaitingTime(live)
             Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(17.dp).rotate(angle), tint = colors.onSurfaceVariant)
+        }
+        if (fields.isNotEmpty()) {
+            ToolResultCard(fields)
         }
         AnimatedVisibility(
             visibleState = disclosure.visibility,

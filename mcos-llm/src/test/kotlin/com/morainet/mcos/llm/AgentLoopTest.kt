@@ -641,12 +641,31 @@ class AgentLoopTest {
         assertEquals(listOf(ids.toList()), gateway.probeCalls)
     }
 
+    @Test
+    fun `summary guidance follows the current displayed fields without another request`() = runBlocking {
+        val ids = setOf("photo.stats")
+        val requests = mutableListOf<String>()
+        val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
+        var fields = listOf("photo.stats.count")
+        val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, answer,
+            select = { ids }, direct = ids, displayed = { fields })
+        agent.runTurn("same", "stats").toList()
+        fields = emptyList()
+        agent.runTurn("same", "stats").toList()
+        assertEquals(2, requests.size)
+        assertContains(requests.first(), "photo.stats.count")
+        assertContains(requests.first(), "Do not repeat these values")
+        assertFalse("photo.stats.count" in requests.last())
+        assertContains(requests.last(), "Include units")
+    }
+
     private fun conversationalAgent(
         gateway: FakeRuntimeGateway,
         requests: MutableList<String>,
         vararg responses: HttpTransportResponse,
         select: ((String) -> Set<String>?)? = null,
         direct: Set<String> = emptySet(),
+        displayed: () -> List<String> = { emptyList() },
     ): McosAgent {
         val transport = object : LlmHttpTransport {
             override suspend fun postJson(
@@ -662,7 +681,10 @@ class AgentLoopTest {
         }
         val provider = OpenAiLlmProvider(LlmConfig(apiKey = "test"), transport)
         return McosAgent(
-            LlmPlanner(provider, registry, allowConversationalReplies = true, conversationTools = select, directReadIds = direct),
+            LlmPlanner(
+                provider, registry, allowConversationalReplies = true, conversationTools = select,
+                directReadIds = direct, displayedFields = displayed,
+            ),
             gateway, registry,
         )
     }
