@@ -1,5 +1,15 @@
 package com.morainet.mcos.android.demo.shell
 
+import android.content.Context
+import android.graphics.Bitmap
+import com.morainet.mcos.android.demo.control.CalendarPlanner
+import com.morainet.mcos.android.demo.control.CalendarRequestException
+import com.morainet.mcos.android.demo.screen.ScreenEvent
+import java.io.ByteArrayOutputStream
+import android.util.Log
+import com.morainet.mcos.android.demo.control.PhoneCommand
+import com.morainet.mcos.android.demo.control.PhoneControlEngine
+import com.morainet.mcos.android.demo.control.PhoneTool
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -123,6 +133,7 @@ data class McosUiState(
     val inspectionRecordId: String? = null,
     /** Agent 计划待审批（PlanReady 预览文本）— 驱动 Agent 审批对话框。 */
     val pendingAgentPlan: String? = null,
+    val phonePlan: String? = null,
     /**
      * 上一个 Agent 轮次的终态自包含结论行（[AgentTurnResult.TerminalResult.headline]）。
      * 宿主直接渲染这一行即可显示"这轮干了什么",无需回扫 flat log。
@@ -185,6 +196,13 @@ enum class AgentProgress(@StringRes val labelRes: Int?) {
 enum class ChatMessageKind { TEXT, PLAN, RESULT, TOOLS }
 
 internal data class ReplyFeedback(
+    val calendarQuota: String = "Check the model account balance or quota. Nothing was saved.",
+    val calendarError: String = "Could not request a calendar plan. Nothing was saved.",
+    val calendarMissing: String = "Specify an event, future date and time, and reminder lead time.",
+    val phoneDone: String = "Action submitted to Android: %s",
+    val openPhone: String = "Open %s",
+    val setMedia: String = "Set media volume to %d%%",
+    val setBrightness: String = "Set manual brightness to %d%%",
     val stopped: String = "Task stopped",
     val streamInterrupted: String = "The model response was interrupted.",
     val unreachable: String = "Couldn’t reach the model. Check your connection and model endpoint.",
@@ -559,7 +577,7 @@ class McosViewModel : ViewModel() {
     private var nextMsgId = 0L
 
     private fun taskCanSwitch(): Boolean = _uiState.value.let {
-        it.tasksReady && !it.isExecuting && !it.preparingImage && !it.preparingDocument &&
+        pendingEvent.value == null && it.tasksReady && !it.isExecuting && !it.preparingImage && !it.preparingDocument &&
             it.pendingAgentPlan == null && it.pendingConfirmation == null
     }
 
@@ -722,6 +740,20 @@ class McosViewModel : ViewModel() {
         }
     }
 
+    internal fun confirmPhoneCommand(context: Context, task: String, request: String, command: PhoneCommand) {
+        val state = _uiState.value
+        if (!taskCanSwitch() || state.taskResumeAtMs != null || state.activeTaskId != task ||
+            state.nlText != request || state.document != null || state.draftImageIds.isNotEmpty() ||
+            PhoneCommand.parse(request) != command || command == PhoneCommand.InvalidLevel
+        ) return
+        _uiState.update { it.copy(nlText = "", imageError = null) }
+        say(ChatRole.USER, request, useAsContext = false)
+        launchAgentWork(AgentProgress.RUNNING_TASK) {
+            val result = PhoneControlEngine(context, deps().hostServices.deviceInfo).execute(command).message
+            say(ChatRole.AGENT, result, useAsContext = false)
+        }
+    }
+
     fun onNlTextChange(value: String) {
         _uiState.update { it.copy(nlText = value) }
         rememberActiveTask()
@@ -769,21 +801,21 @@ class McosViewModel : ViewModel() {
         rememberActiveTask()
     }
 
-    internal fun <T> prepareChatImages(taskId: String, sources: List<T>, importImage: suspend (T) -> String) {
+    internal fun <T> prepareChatImages(taskId: String, sources: List<T>, importImage: suspend (T) -> String): Job? {
         val state = _uiState.value
-        if (!taskCanSwitch() || state.activeTaskId != taskId || state.taskResumeAtMs != null) return
-        if (state.document != null) return
+        if (!taskCanSwitch() || state.activeTaskId != taskId || state.taskResumeAtMs != null) return null
+        if (state.document != null) return null
         val selected = sources.distinct()
-        if (selected.isEmpty()) return
+        if (selected.isEmpty()) return null
         val remaining = MAX_CHAT_IMAGES_PER_MESSAGE - state.draftImageIds.size
         val batch = selected.take(remaining)
         val limitMessage = "You can attach up to $MAX_CHAT_IMAGES_PER_MESSAGE images per message."
         if (batch.isEmpty()) {
             _uiState.update { it.copy(imageError = limitMessage) }
-            return
+            return null
         }
         _uiState.update { it.copy(preparingImage = true, imageError = null) }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             try {
                 val imported = batch.mapNotNull { source ->
                     try {
@@ -1385,6 +1417,9 @@ class McosViewModel : ViewModel() {
     private var agentBridge: AgentBridge? = null
     private var agentBridgeKey: String? = null
     private var agentJob: Job? = null
+    private var pendingPhone: PhoneApproval? = null
+    private var approvedPhone: PhoneApproval? = null
+    internal val pendingPhoneId get() = pendingPhone?.tool?.id
     private var agentRunId: String? = null
     private var toolTracker: ToolCallTracker? = null
     private var toolMessageId: Long? = null
@@ -1453,12 +1488,44 @@ class McosViewModel : ViewModel() {
         submitTurn("", question.webRequest, emptySearch, searchError, question.copy(text = text))
     }
 
+    private val pendingEvent = MutableStateFlow<ScreenEvent?>(null)
+    internal val calendarProposal = pendingEvent.asStateFlow()
+
+    internal fun calendarProvider(): OpenAiLlmProvider? = selectedLlmConfig()?.let {
+        OpenAiLlmProvider(config = it, transport = AndroidLlmHttpTransport())
+    }
+
+    internal fun recordCalendarRevision(request: String, summary: String) {
+        if (pendingEvent.value == null) return
+        say(ChatRole.USER, request, useAsContext = false)
+        say(ChatRole.AGENT, summary, useAsContext = false, kind = ChatMessageKind.PLAN)
+    }
+
+    internal fun finishCalendar(summary: String, status: ToolStatus, confirmed: ScreenEvent) {
+        if (pendingEvent.value == null) return
+        pendingEvent.value = null
+        val calls = buildList {
+            add(ToolCall(CalendarPlanner.CREATE, status))
+            if (confirmed.reminderMinutes != null) add(ToolCall("calendar.reminder", status))
+        }
+        say(ChatRole.AGENT, "", kind = ChatMessageKind.TOOLS, toolCalls = calls)
+        say(ChatRole.AGENT, summary, useAsContext = false, kind = ChatMessageKind.RESULT)
+    }
+
+    internal fun screenSchedule(image: Bitmap, request: String) {
+        if (!taskCanSwitch()) return
+        newTask()
+        onNlTextChange(request)
+        submitTurn("", false, "", "", screen = image)
+    }
+
     private fun submitTurn(
         documentQuestion: String,
         web: Boolean,
         emptySearch: String,
         searchError: String,
         revision: ChatMessage? = null,
+        screen: Bitmap? = null,
     ) {
         val s = _uiState.value
         val imageIds = revision?.imageIds ?: s.draftImageIds
@@ -1528,6 +1595,36 @@ class McosViewModel : ViewModel() {
                 }
                 return@launchAgentWork
             }
+            if (screen != null || CalendarPlanner.accepts(goal) && config != null) {
+                val image = when {
+                    screen != null -> withContext(Dispatchers.Default) {
+                        ByteArrayOutputStream().use {
+                            check(screen.compress(Bitmap.CompressFormat.JPEG, 88, it))
+                            it.toByteArray()
+                        }
+                    }
+                    imageIds.size == 1 -> checkNotNull(readChatImage(imageIds.single()))
+                    imageIds.isEmpty() -> null
+                    else -> {
+                        finishReply(feedback.calendarMissing, false)
+                        return@launchAgentWork
+                    }
+                }
+                val provider = OpenAiLlmProvider(
+                    config = checkNotNull(config),
+                    transport = AndroidLlmHttpTransport { timing -> Log.d("McosStream", timing) },
+                    onStreamActivity = ::onModelActivity,
+                )
+                val event = try {
+                    CalendarPlanner.propose(provider, goal, image)
+                } catch (error: CalendarRequestException) {
+                    finishReply(if (error.quota) feedback.calendarQuota else feedback.calendarError, false)
+                    return@launchAgentWork
+                }
+                if (event == null) finishReply(feedback.calendarMissing, false)
+                else pendingEvent.value = event
+                return@launchAgentWork
+            }
             if (imageIds.isNotEmpty()) {
                 analyzeChatImages(imageIds, goal, history, checkNotNull(config))
                 return@launchAgentWork
@@ -1588,9 +1685,21 @@ class McosViewModel : ViewModel() {
         val state = _uiState.value
         if (state.pendingAgentPlan == null || state.isExecuting) return
         val bridge = agentBridgeOverride ?: agentBridge ?: return
+        approvedPhone = pendingPhone.takeIf { approved && state.phonePlan != null }
+        pendingPhone = null
         _uiState.update { it.copy(pendingAgentPlan = null) }
         launchAgentWork(AgentProgress.RUNNING_TASK) {
-            bridge.resume(state.activeTaskId, approved).collect { handleAgentResult(it) }
+            try {
+                bridge.resume(state.activeTaskId, approved).collect { result ->
+                    val completed = if (result is AgentTurnResult.Done && state.phonePlan != null) {
+                        AgentTurnResult.Done(feedback.phoneDone.format(state.phonePlan))
+                    } else result
+                    handleAgentResult(completed)
+                }
+            } finally {
+                approvedPhone = null
+                _uiState.update { it.copy(phonePlan = null) }
+            }
         }
     }
 
@@ -1735,7 +1844,10 @@ class McosViewModel : ViewModel() {
         return object : RuntimeGateway by kernel {
             override suspend fun execute(request: ExecuteRequest): ExecuteHandle {
                 editableRequestId = null
-                return kernel.execute(request).also { agentRunId = it.runId }
+                return kernel.execute(request).also {
+                    agentRunId = it.runId
+                    approvedPhone?.bind(request, it.runId)
+                }
             }
 
             override suspend fun executeProbe(steps: List<Command>): List<CommandResult> {
@@ -1755,8 +1867,16 @@ class McosViewModel : ViewModel() {
                 if (agentRunId == runId) toolTracker?.event(event)
                 log(event.toLogLine(now()))
                 when (event) {
-                    is RuntimeEvent.ConfirmationNeeded -> _uiState.update {
-                        it.copy(pendingConfirmation = event, agentProgress = AgentProgress.AWAITING_APPROVAL)
+                    is RuntimeEvent.ConfirmationNeeded -> {
+                        if (agentRunId == event.runId && approvedPhone?.consume(event) == true &&
+                            kernel.respondConfirmation(event.runId, event.commandId, ConfirmationDecision.Approve())
+                        ) {
+                            toolTracker?.decision(event, true)
+                        } else {
+                            _uiState.update {
+                                it.copy(pendingConfirmation = event, agentProgress = AgentProgress.AWAITING_APPROVAL)
+                            }
+                        }
                     }
                     is RuntimeEvent.ArtifactEmitted -> _uiState.update {
                         it.copy(
@@ -1791,7 +1911,7 @@ class McosViewModel : ViewModel() {
             planner = LlmPlanner(
                 provider = OpenAiLlmProvider(
                     config = config,
-                    transport = AndroidLlmHttpTransport(),
+                    transport = AndroidLlmHttpTransport { timing -> Log.d("McosStream", timing) },
                     id = vendorId,
                     onStreamActivity = ::onModelActivity,
                 ),
@@ -1799,6 +1919,7 @@ class McosViewModel : ViewModel() {
                 skills = cachedSkills,
                 allowConversationalReplies = true,
                 conversationTools = ConversationTools::select,
+                readThenAct = ConversationTools::readThenAct,
                 directReadIds = ConversationTools.directReads,
                 displayedFields = { toolTracker?.displayedFields().orEmpty() },
                 preferences = ::preferences,
@@ -1901,8 +2022,17 @@ class McosViewModel : ViewModel() {
         when (result) {
             is AgentTurnResult.Probing, is AgentTurnResult.AnswerDelta -> Unit // handled above
             is AgentTurnResult.PlanReady -> {
+                pendingPhone = PhoneApproval.preview(result.ir)
                 val preview = describeIr(result.ir)
-                _uiState.update { it.copy(pendingAgentPlan = preview) }
+                val steps = when (val ir = result.ir) {
+                    is ExecutionIr.Invoke -> listOf(ir.invoke)
+                    is ExecutionIr.Sequence -> ir.sequence.steps
+                    is ExecutionIr.Workflow -> emptyList()
+                }
+                val phone = steps.isNotEmpty() && steps.all { step ->
+                    PhoneTool.entries.any { it.id == step.id && it.decode(step.args) != null }
+                }
+                _uiState.update { it.copy(pendingAgentPlan = preview, phonePlan = preview.takeIf { phone }) }
                 log("[${now()}] ${result.headline}")
                 log(preview)
                 say(ChatRole.AGENT, preview, kind = ChatMessageKind.PLAN)
@@ -1981,13 +2111,24 @@ class McosViewModel : ViewModel() {
     /** Human-readable one-line-per-step preview of a staged plan. */
     private fun describeIr(ir: ExecutionIr): String = when (ir) {
         is ExecutionIr.Invoke -> describeInvoke(ir.invoke)
-        is ExecutionIr.Sequence -> ir.sequence.steps.joinToString("\n") { describeInvoke(it) }
+        is ExecutionIr.Sequence -> ir.sequence.steps.mapIndexed { i, step ->
+            "${i + 1}. ${describeInvoke(step)}"
+        }.joinToString("\n")
         is ExecutionIr.Workflow -> "workflow: ${ir.body}"
     }
 
-    private fun describeInvoke(invoke: IrInvoke): String =
-        if (invoke.args.isEmpty()) invoke.id
-        else invoke.id + "(" + invoke.args.entries.joinToString(", ") { (k, v) -> "$k=$v" } + ")"
+    private fun describeInvoke(invoke: IrInvoke): String {
+        val tool = PhoneTool.entries.find { it.id == invoke.id }
+        return when (val action = tool?.decode(invoke.args)) {
+            is PhoneCommand.Open -> feedback.openPhone.format(action.label)
+            is PhoneCommand.Level -> {
+                val template = if (action.brightness) feedback.setBrightness else feedback.setMedia
+                template.format(action.percent)
+            }
+            else -> if (invoke.args.isEmpty()) invoke.id
+                else invoke.id + "(" + invoke.args.entries.joinToString(", ") { (k, v) -> "$k=$v" } + ")"
+        }
+    }
 
     // ── confirmation dialog (08-security.md §5) ─────────────────────────
 

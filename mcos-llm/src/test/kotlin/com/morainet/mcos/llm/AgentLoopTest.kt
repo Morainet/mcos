@@ -13,6 +13,7 @@ import com.morainet.mcos.runtime.core.events.EventFilter
 import com.morainet.mcos.runtime.core.events.TypedEventBus
 import com.morainet.mcos.runtime.core.executor.Command
 import com.morainet.mcos.runtime.core.ir.ExecutionIr
+import com.morainet.mcos.runtime.core.parse.DslParser
 import com.morainet.mcos.runtime.core.registry.CommandRegistry
 import com.morainet.mcos.sdk.CommandHandler
 import com.morainet.mcos.sdk.CommandManifestEntry
@@ -159,6 +160,21 @@ class AgentLoopTest {
     // ═══════════════════════════════════════════════════════════════
 
     @Test
+    fun `approved sequence retains its wire type and parameters`() = runBlocking {
+        val gateway = FakeRuntimeGateway()
+        val provider = FakeConstrainedProvider(listOf(
+            """{"type":"sequence","steps":[{"command":"photo.enhance","args":{"strength":2}},""" +
+                """{"command":"photo.enhance","args":{"strength":3}}]}""",
+        ))
+        val agent = McosAgent(LlmPlanner(provider, registry), gateway, registry)
+        val plan = agent.runTurn("sequence", "enhance twice").toList().last() as AgentTurnResult.PlanReady
+        assertTrue(plan.ir is ExecutionIr.Sequence)
+        agent.resume("sequence", true).toList()
+        val payload = gateway.executedRequests.single().payload as Payload.IrJson
+        assertEquals(plan.ir, DslParser.fromJsonElement(payload.json))
+    }
+
+    @Test
     fun `A4-approve executes the staged plan via IrJson and reports Done`() = runBlocking {
         val gateway = FakeRuntimeGateway()
         val provider = FakeConstrainedProvider(
@@ -166,14 +182,14 @@ class AgentLoopTest {
         )
         val agent = McosAgent(LlmPlanner(provider, registry), gateway, registry)
 
-        agent.runTurn("s4", "enhance my photo").toList()
+        val plan = agent.runTurn("s4", "enhance my photo").toList().last() as AgentTurnResult.PlanReady
         val outcome = agent.resume("s4", approved = true).toList().single()
 
         assertEquals(1, gateway.executedRequests.size, "approval submits exactly one run")
         val request = gateway.executedRequests[0]
         assertEquals(Source.CHAT, request.source, "agent execution is attributed to CHAT")
         val payload = request.payload as Payload.IrJson
-        assertTrue(payload.json.toString().contains("photo.enhance"), "payload carries the staged IR")
+        assertEquals(plan.ir, DslParser.fromJsonElement(payload.json), "Runtime must accept the complete staged IR")
         assertTrue(outcome is AgentTurnResult.Done, "expected Done, got $outcome")
         assertTrue(
             (outcome as AgentTurnResult.Done).summary.contains("1 command(s)"),
@@ -647,16 +663,49 @@ class AgentLoopTest {
         val requests = mutableListOf<String>()
         val answer = HttpTransportResponse(200, """{"choices":[{"message":{"content":"Done"}}]}""")
         var fields = listOf("photo.stats.count")
-        val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, answer,
+        val agent = conversationalAgent(FakeRuntimeGateway(), requests, answer, answer, answer,
             select = { ids }, direct = ids, displayed = { fields })
-        agent.runTurn("same", "stats").toList()
+        val history = listOf(ChatMessage("user", "old question"), ChatMessage("assistant", "old answer"))
+        agent.runTurn("same", "stats", history).toList()
+        agent.runTurn("same", "详细分析", history).toList()
         fields = emptyList()
-        agent.runTurn("same", "stats").toList()
-        assertEquals(2, requests.size)
+        agent.runTurn("same", "stats", history).toList()
+        assertEquals(3, requests.size)
+        assertFalse("old answer" in requests.first())
+        assertContains(requests[1], "old answer")
+        assertContains(requests[1], "photo.stats.count")
+        assertContains(requests.last(), "old answer")
         assertContains(requests.first(), "photo.stats.count")
         assertContains(requests.first(), "Do not repeat these values")
         assertFalse("photo.stats.count" in requests.last())
         assertContains(requests.last(), "Include units")
+    }
+
+    @Test
+    fun `ordered request uses fresh reads once and stages only the requested action`() = runBlocking {
+        val gateway = FakeRuntimeGateway()
+        val requests = mutableListOf<String>()
+        val task = LlmPlanner.ReadThenAct(setOf("photo.stats"), "photo.enhance")
+        val response = """{"choices":[{"message":{"tool_calls":[{"id":"x","function":{"name":"photo.enhance","arguments":"{}"}}]}}]}"""
+        val agent = conversationalAgent(gateway, requests, HttpTransportResponse(200, response),
+            direct = task.reads, ordered = task)
+        val turn = agent.runTurn("ordered", "Check then enhance").toList()
+        assertEquals(listOf(listOf("photo.stats")), gateway.probeCalls)
+        assertContains(requests.single(), "photo.stats →")
+        assertTrue(assertIs<AgentTurnResult.PlanReady>(turn.last()).needsConfirmation)
+        assertTrue(gateway.executedRequests.isEmpty())
+        agent.resume("ordered", false).toList()
+        assertTrue(gateway.executedRequests.isEmpty())
+    }
+
+    @Test
+    fun `failed required read never schedules the remaining action`() = runBlocking {
+        val gateway = FakeRuntimeGateway(probeResults = { listOf(CommandResult.Err("FAIL", "offline")) })
+        val requests = mutableListOf<String>()
+        val task = LlmPlanner.ReadThenAct(setOf("photo.stats"), "photo.enhance")
+        val agent = conversationalAgent(gateway, requests, direct = task.reads, ordered = task)
+        assertIs<AgentTurnResult.Refuse>(agent.runTurn("failed", "Check then enhance").toList().last())
+        assertTrue(requests.isEmpty() && gateway.executedRequests.isEmpty())
     }
 
     private fun conversationalAgent(
@@ -666,6 +715,7 @@ class AgentLoopTest {
         select: ((String) -> Set<String>?)? = null,
         direct: Set<String> = emptySet(),
         displayed: () -> List<String> = { emptyList() },
+        ordered: LlmPlanner.ReadThenAct? = null,
     ): McosAgent {
         val transport = object : LlmHttpTransport {
             override suspend fun postJson(
@@ -683,7 +733,7 @@ class AgentLoopTest {
         return McosAgent(
             LlmPlanner(
                 provider, registry, allowConversationalReplies = true, conversationTools = select,
-                directReadIds = direct, displayedFields = displayed,
+                directReadIds = direct, displayedFields = displayed, readThenAct = { ordered },
             ),
             gateway, registry,
         )

@@ -1,5 +1,9 @@
 package com.morainet.mcos.android.demo.shell
 
+import com.morainet.mcos.android.demo.control.PhoneCommand
+import com.morainet.mcos.android.demo.control.PhoneTool
+import com.morainet.mcos.llm.LlmPlanner
+
 /**
  * Select tools for self-contained requests. Only the Agent may dispatch reads through Runtime.
  * Unrecognized words in a device request keep the full planner available.
@@ -37,6 +41,24 @@ internal object ConversationTools {
     )
     private val recall = Regex("^(?:你还记得|还记得|我的偏好|我喜欢什么|你记得|你记住了什么|what do you remember|do you remember)")
     private val greeting = Regex("(?:你好|您好|早上好|晚上好|谢谢|hi|hello|thanks)[！!。,.，?？ ]*")
+
+    private val sequence = Regex(
+        "^(?:请|帮我|请帮我)?先(.+?)[，,、 ]*(?:然后|再)(.+)$|^(.+?),? then (.+)$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun readThenAct(request: String): LlmPlanner.ReadThenAct? {
+        if (request.length !in 1..300) return null
+        val parts = sequence.matchEntire(request.trim())?.groupValues ?: return null
+        val reads = select(parts[1] + parts[3])?.takeIf { it.isNotEmpty() && directReads.containsAll(it) } ?: return null
+        val suffix = (parts[2] + parts[4]).trim()
+        val tool = when (val action = PhoneCommand.parse(suffix)) {
+            is PhoneCommand.Open -> PhoneTool.OPEN
+            is PhoneCommand.Level -> if (action.brightness) PhoneTool.BRIGHTNESS else PhoneTool.VOLUME
+            else -> if (Regex("(?i)(open|launch) [a-z0-9 ._-]{1,32}").matches(suffix)) PhoneTool.OPEN else return null
+        }
+        return LlmPlanner.ReadThenAct(reads, tool.id)
+    }
 
     fun select(request: String): Set<String>? {
         val text = request.trim().lowercase()

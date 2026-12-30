@@ -6,6 +6,7 @@ import com.morainet.mcos.android.AppDeps
 import com.morainet.mcos.android.CompositionRoot
 import com.morainet.mcos.android.McosHostApp
 import com.morainet.mcos.android.RuntimeBootstrap
+import com.morainet.mcos.android.demo.control.PhonePlugin
 import com.morainet.mcos.android.demo.device.AdbInspectionPlugin
 import com.morainet.mcos.android.demo.records.RecordExportPlugin
 import java.io.File
@@ -33,7 +34,7 @@ class McosApplication : Application(), McosHostApp {
 
     override fun onCreate() {
         super.onCreate()
-        val builtIns = CompositionRoot.defaultBuiltIns() + RecordExportPlugin(File(filesDir, "record-exports"))
+        val builtIns = CompositionRoot.defaultBuiltIns() + PhonePlugin(this) + RecordExportPlugin(File(filesDir, "record-exports"))
         val debugTools = if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             listOf(AdbInspectionPlugin(File(filesDir, "agent-adb")))
         } else {

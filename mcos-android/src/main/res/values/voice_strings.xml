@@ -1,0 +1,17 @@
+<resources>
+    <string name="voice_title">Voice input</string>
+    <string name="voice_permission">Allow microphone access for MCOS in system settings and try again.</string>
+    <string name="voice_empty">No speech detected. Your draft is unchanged.</string>
+    <string name="voice_unavailable">Could not start dictation. Check whether another app is using the microphone.</string>
+    <string name="voice_loading">Preparing dictation…</string>
+    <string name="voice_listening">Listening · %1$d s</string>
+    <string name="voice_done">Finish dictation</string>
+    <string name="voice_download_title">Download Mandarin speech model</string>
+    <string name="voice_download">Download</string>
+    <string name="voice_explanation">Download the Vosk Chinese model (about 42 MB) once. Speech is processed on this device. Review the draft before sending.</string>
+    <string name="voice_progress">Downloading · %1$d%%</string>
+    <string name="voice_ready">Model ready. Tap the microphone to start dictating.</string>
+    <string name="voice_download_failed">Download incomplete. Check the connection and free space, then try again.</string>
+    <string name="voice_speak">Speak now…</string>
+    <string name="voice_finishing">Finishing dictation…</string>
+</resources>

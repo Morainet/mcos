@@ -14,9 +14,12 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +54,10 @@ internal fun QuickTaskMenu(
     onDocument: () -> Unit,
     onMemory: () -> Unit,
     onDismiss: () -> Unit,
+    canControl: Boolean,
+    onControl: () -> Unit,
+    onScreen: () -> Unit,
+    onCamera: () -> Unit,
     onAttachImage: () -> Unit,
     onRunSample: () -> Unit,
     onStreamPreview: (() -> Unit)?,
@@ -64,13 +71,16 @@ internal fun QuickTaskMenu(
                 color = colors.onSurfaceVariant)
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AttachmentAction(Icons.Outlined.Photo, R.string.chat_attach, canAttachImage, onAttachImage, Modifier.weight(1f))
-                AttachmentAction(Icons.Outlined.AttachFile, R.string.doc_attach, canAttachDocument, onDocument, Modifier.weight(1f))
+                AttachmentAction(Icons.Outlined.CameraAlt, R.string.camera_title, canAttachImage, onCamera, Modifier.weight(1f))
+                AttachmentAction(Icons.Outlined.Photo, R.string.camera_gallery, canAttachImage, onAttachImage, Modifier.weight(1f))
+                AttachmentAction(Icons.Outlined.AttachFile, R.string.camera_files, canAttachDocument, onDocument, Modifier.weight(1f))
             }
         }
         SettingsGroup {
+            QuickAction(Icons.Outlined.CropFree, R.string.screen_title, canRunSample, onScreen)
             if (documentName == null) {
                 QuickAction(Icons.Outlined.Public, R.string.web_title, canSearch, onSearch)
+                QuickAction(Icons.Outlined.PhoneAndroid, R.string.control_title, canControl, onControl)
             } else {
                 QuickAction(Icons.Outlined.AttachFile, R.string.doc_remove, canRunSample, onRemoveDocument)
             }
@@ -93,7 +103,7 @@ private fun AttachmentAction(icon: ImageVector, label: Int, enabled: Boolean, ac
     val colors = MaterialTheme.colorScheme
     Surface(onClick = action, enabled = enabled, modifier = modifier, shape = RoundedCornerShape(18.dp),
         color = colors.surfaceVariant, contentColor = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(icon, null, Modifier.size(25.dp))
             Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
         }

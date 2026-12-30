@@ -1,0 +1,17 @@
+<resources>
+    <string name="voice_title">语音输入</string>
+    <string name="voice_permission">请在系统设置中允许 MCOS 使用麦克风，再试一次。</string>
+    <string name="voice_empty">没有听清，请再说一次。原草稿已保留。</string>
+    <string name="voice_unavailable">无法开始听写，请检查麦克风是否被其他应用占用。</string>
+    <string name="voice_loading">正在准备听写…</string>
+    <string name="voice_listening">正在听写 · %1$d 秒</string>
+    <string name="voice_done">完成听写</string>
+    <string name="voice_download_title">下载普通话语音包</string>
+    <string name="voice_download">下载</string>
+    <string name="voice_explanation">首次使用需下载约 42 MB 的 Vosk 中文语音包。语音只在本机识别，文字写入草稿后由你发送。</string>
+    <string name="voice_progress">正在下载语音包 · %1$d%%</string>
+    <string name="voice_ready">语音包已就绪。点击麦克风即可开始听写。</string>
+    <string name="voice_download_failed">下载未完成，请检查网络和存储空间后重试。</string>
+    <string name="voice_speak">请说话…</string>
+    <string name="voice_finishing">正在整理文字…</string>
+</resources>

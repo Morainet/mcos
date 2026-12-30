@@ -80,23 +80,39 @@ internal fun DocumentChip(
             dismiss = { preview = false },
             subtitle = "$type  ·  " + stringResource(info, document.text.length),
             footer = if (suggest == null) null else ({
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        R.string.doc_summary_action to R.string.doc_default,
-                        R.string.doc_points_action to R.string.doc_points,
-                        R.string.doc_tasks_action to R.string.doc_tasks,
-                    ).forEach { (label, prompt) ->
-                        val question = stringResource(prompt)
-                        SuggestionChip(
-                            onClick = { preview = false; suggest(question) },
-                            label = { Text(stringResource(label)) }, shape = RoundedCornerShape(50),
-                        )
-                    }
+                AttachmentSuggestions(true) {
+                    preview = false
+                    suggest(it)
                 }
             }),
         ) {
             DocumentBody(document)
+        }
+    }
+}
+
+@Composable
+internal fun AttachmentSuggestions(document: Boolean, suggest: (String) -> Unit) {
+    val prompts = if (document) listOf(
+        R.string.doc_summary_action to R.string.doc_default,
+        R.string.doc_points_action to R.string.doc_points,
+        R.string.doc_tasks_action to R.string.doc_tasks,
+    ) else listOf(
+        R.string.photo_identify to R.string.photo_identify_prompt,
+        R.string.photo_extract to R.string.photo_extract_prompt,
+        R.string.photo_translate to R.string.photo_translate_prompt,
+    )
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        prompts.forEach { (label, prompt) ->
+            val question = stringResource(prompt)
+            SuggestionChip(
+                onClick = { suggest(question) },
+                label = { Text(stringResource(label)) },
+                shape = RoundedCornerShape(50),
+            )
         }
     }
 }

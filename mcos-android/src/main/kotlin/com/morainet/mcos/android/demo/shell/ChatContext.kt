@@ -19,16 +19,19 @@ data class ChatDocument(
     }
 
     // Keep the opening and the best-matching passages in their original order.
-    internal fun excerpt(question: String): String {
+    internal fun excerpt(question: String, previous: String = ""): String {
         if (text.length <= EXCERPT_SIZE) return text
-        val keys = Regex("[a-z0-9]+|[一-鿿]+").findAll(question.take(500).lowercase()).flatMap {
+        fun terms(query: String) = Regex("[a-z0-9]+|[一-鿿]+").findAll(query.take(500).lowercase()).flatMap {
             val word = it.value
             if (word.first().code > 127 && word.length > 1) word.windowed(2) else listOf(word)
         }.take(80).toSet()
+        val keys = terms(question)
+        val previousKeys = terms(previous) - keys
         val blocks = text.chunked(600)
         val selected = blocks.indices.drop(1).sortedByDescending { i ->
             val lower = blocks[i].lowercase()
-            keys.count { it in lower }
+            // A current match always outranks history. Short follow-ups inherit prior terms.
+            keys.count { it in lower } * (previousKeys.size + 1) + previousKeys.count { it in lower }
         }.take(EXCERPT_SIZE / 600 - 1).sorted()
         return (listOf(0) + selected).joinToString("\n…\n") { blocks[it] }
     }
@@ -52,7 +55,8 @@ internal fun ChatDocument.messages(
     history: List<ModelMessage>,
     preferences: String,
 ): List<ModelMessage> {
-    val source = JsonPrimitive(excerpt(question))
+    val previous = history.lastOrNull { it.role == "user" }?.content.orEmpty()
+    val source = JsonPrimitive(excerpt(question, previous))
     val filename = JsonPrimitive(name)
     val scope = if (text.length > EXCERPT_SIZE || truncated) "Partial excerpts only." else "Extracted text."
     return listOf(ModelMessage("system",

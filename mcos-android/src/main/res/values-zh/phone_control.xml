@@ -1,0 +1,29 @@
+<resources>
+    <string name="control_title">手机控制</string>
+    <string name="control_hint">选择示例填入草稿，发送后需确认才执行。</string>
+    <string name="control_system">系统操作</string>
+    <string name="control_failed">操作未能完成或验证，请检查权限和当前设备状态。</string>
+    <string name="control_bounds">媒体音量范围为 0% 至 100%，屏幕亮度范围为 5% 至 100%。</string>
+    <string name="control_light_done">屏幕已切换为手动亮度，当前为 %1$d%%。</string>
+    <string name="control_sound_done">当前媒体音量为 %1$d/%2$d，约 %3$d%%。</string>
+    <string name="control_missing">未找到唯一匹配的应用，请使用桌面上的完整应用名称。</string>
+    <string name="control_launched">已向系统请求打开「%1$s」。</string>
+    <string name="control_confirm">确认手机操作</string>
+    <string name="control_run">确认执行</string>
+    <string name="control_light_warning">将关闭自动亮度并修改系统亮度。首次使用需允许修改系统设置。</string>
+    <string name="control_volume_warning">将修改媒体音量，不影响铃声和闹钟。实际音量取最接近的系统档位。</string>
+    <string name="control_open_warning">将切换到目标应用或系统页面，不会在页面内继续操作。</string>
+    <string name="assistant_title">默认数字助理</string>
+    <string name="assistant_setup">点此选择 MCOS，可通过系统助理入口唤醒</string>
+    <string name="assistant_enabled">MCOS 已是默认助理</string>
+    <string name="assistant_name">MCOS 助理</string>
+    <string name="assistant_hint">在新对话中提问，手机操作需确认。</string>
+    <string name="control_open">打开应用或设置</string>
+    <string name="assistant_calc">请帮我启动计算器</string>
+    <string name="assistant_status">帮我看看当前的电量和媒体音量</string>
+    <string name="assistant_bt">请带我去蓝牙设置页面</string>
+    <string name="control_plan_open">打开「%1$s」</string>
+    <string name="control_plan_media">将媒体音量调至 %1$d%%</string>
+    <string name="control_plan_light">关闭自动亮度，将屏幕亮度调至 %1$d%%</string>
+    <string name="control_done">已向系统提交操作 · %1$s</string>
+</resources>

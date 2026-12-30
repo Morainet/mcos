@@ -6,6 +6,17 @@ import org.junit.Test
 
 class ConversationToolsTest {
     @Test
+    fun orderedPhoneTaskSeparatesLocalChecksFromApproval() {
+        val task = requireNotNull(ConversationTools.readThenAct("先查看电量和媒体音量，再打开计算器"))
+        assertEquals(setOf("sys.device.battery", "sys.device.volume"), task.reads)
+        assertEquals("phone.open", task.action)
+        assertEquals("phone.volume", ConversationTools.readThenAct("先查电量然后把音量调到30%")?.action)
+        assertNull(ConversationTools.readThenAct("先查电量再把音量调到120%"))
+        assertNull(ConversationTools.readThenAct("先发送消息，再打开计算器"))
+        assertNull(ConversationTools.readThenAct("先查电量，再发给别人"))
+    }
+
+    @Test
     fun singleReadWithPresentationStillOffersTheRealTool() {
         val request = "帮我查一下这台手机现在的电量、充电状态和电池温度。请用电池工具读取，别改设置。" +
             "用表格列出实测值，然后用两三句话说明这些读数能告诉我什么、还看不出什么。"

@@ -20,16 +20,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material3.TextButton
-import com.morainet.mcos.android.demo.shell.ChatMessage
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
+import com.morainet.mcos.android.demo.shell.ChatMessage
+import com.morainet.mcos.android.demo.voice.insertSpeech
 
 @Composable
 internal fun TaskComposer(
@@ -63,13 +66,16 @@ internal fun TaskComposer(
     onTextChange: (String) -> Unit,
     onRun: () -> Unit,
     onStop: () -> Unit,
+    onEditorAttached: (Boolean) -> Unit = {},
+    resending: Boolean = onOpenQuickTasks == null,
+    hint: Int = R.string.composer_prompt,
 ) {
     // Preserve IME composition during typing. Externally supplied drafts start with the caret at the end.
     var editing by remember(taskId) { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     val value = if (editing.text == text) editing else TextFieldValue(text, TextRange(text.length))
     SideEffect { if (editing.text != text) editing = value }
     val colors = MaterialTheme.colorScheme
-    val prompt = stringResource(R.string.composer_prompt)
+    val prompt = stringResource(hint)
     val canAct = running || canRun
     val sendColor by animateColorAsState(
         when {
@@ -87,67 +93,78 @@ internal fun TaskComposer(
     ) {
         Column {
             attachment()
-            Row(Modifier.fillMaxWidth().padding(3.dp), verticalAlignment = Alignment.Bottom) {
-                if (onOpenQuickTasks != null) {
-                    IconButton(onClick = onOpenQuickTasks) {
-                        Icon(
-                            Icons.Default.Add, stringResource(R.string.composer_quick_tasks),
-                            Modifier.size(35.dp).background(colors.surfaceVariant, CircleShape).padding(6.dp),
-                        )
+            key(taskId) {
+                VoiceInput(enabled = enabled && !running, onResult = { spoken ->
+                    val (draft, caret) = insertSpeech(value.text, value.selection.start, value.selection.end, spoken)
+                    editing = TextFieldValue(draft, TextRange(caret))
+                    onTextChange(draft)
+                }) { microphone ->
+                    DisposableEffect(Unit) {
+                        onEditorAttached(true)
+                        onDispose { onEditorAttached(false) }
                     }
-                }
-                BasicTextField(
-                    value = value,
-                    onValueChange = { next ->
-                        val changed = next.text != editing.text
-                        editing = next
-                        if (changed) onTextChange(next.text)
-                    },
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f).padding(start = if (onOpenQuickTasks == null) 16.dp else 0.dp)
-                        .focusRequester(editor).semantics { contentDescription = prompt },
-                    cursorBrush = SolidColor(colors.primary),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                    maxLines = if (compact) 2 else 6,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onRun() }),
-                    decorationBox = { field ->
-                        Box(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = McosSpace.lg),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            if (text.isEmpty()) {
-                                Text(
-                                    prompt,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            field()
+                    if (onOpenQuickTasks != null) {
+                        IconButton(onClick = onOpenQuickTasks) {
+                            Icon(
+                                Icons.Default.Add, stringResource(R.string.composer_quick_tasks),
+                                Modifier.size(35.dp).background(colors.surfaceVariant, CircleShape).padding(6.dp),
+                            )
                         }
-                    },
-                )
-                IconButton(onClick = if (running) onStop else onRun, enabled = canAct) {
-                    Box(
-                        Modifier.size(36.dp).background(sendColor, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            if (running) Icons.Default.Stop else Icons.Default.ArrowUpward,
-                            stringResource(when {
-                                running -> R.string.composer_stop
-                                onOpenQuickTasks == null -> R.string.message_resend
-                                else -> R.string.composer_send
-                            }),
-                            tint = when {
-                                running -> colors.surface
-                                canRun -> colors.surface
-                                else -> colors.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(21.dp),
-                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = { next ->
+                            val changed = next.text != editing.text
+                            editing = next
+                            if (changed) onTextChange(next.text)
+                        },
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).padding(start = if (onOpenQuickTasks == null) 16.dp else 0.dp)
+                            .focusRequester(editor).semantics { contentDescription = prompt },
+                        cursorBrush = SolidColor(colors.primary),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        maxLines = if (compact) 2 else 6,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onRun() }),
+                        decorationBox = { field ->
+                            Box(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = McosSpace.lg),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (text.isEmpty()) {
+                                    Text(
+                                        prompt,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                field()
+                            }
+                        },
+                    )
+                    if (!running) microphone()
+                    IconButton(onClick = if (running) onStop else onRun, enabled = canAct) {
+                        Box(
+                            Modifier.size(36.dp).background(sendColor, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (running) Icons.Default.Stop else Icons.Default.ArrowUpward,
+                                stringResource(when {
+                                    running -> R.string.composer_stop
+                                    resending -> R.string.message_resend
+                                    else -> R.string.composer_send
+                                }),
+                                tint = when {
+                                    running -> colors.surface
+                                    canRun -> colors.surface
+                                    else -> colors.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
                     }
                 }
             }

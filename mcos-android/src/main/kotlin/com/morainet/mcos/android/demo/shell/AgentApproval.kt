@@ -34,11 +34,11 @@ import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.runtime.core.api.RuntimeEvent
 
 @Composable
-internal fun PlanApproval(preview: String, onDecision: (Boolean) -> Unit) {
+internal fun PlanApproval(preview: String, phoneId: String?, onDecision: (Boolean) -> Unit) {
     ApprovalDialog(
         icon = Icons.AutoMirrored.Outlined.FactCheck,
         title = stringResource(R.string.approval_plan),
-        description = stringResource(R.string.approval_plan_detail),
+        description = stringResource(phoneWarning(phoneId) ?: R.string.approval_plan_detail),
         detail = preview,
         confirm = stringResource(R.string.approval_execute),
         onDecision = onDecision,
@@ -49,10 +49,12 @@ internal fun PlanApproval(preview: String, onDecision: (Boolean) -> Unit) {
 internal fun ActionApproval(
     request: RuntimeEvent.ConfirmationNeeded,
     inspectionId: String?,
+    phonePlan: String?,
     onDecision: (Boolean) -> Unit,
 ) {
     key(request.runId, request.commandId) {
         val export = inspectionId != null && request.commandId == "record.export"
+        val phoneWarning = phoneWarning(request.commandId)
         val destructive = request.sideEffectClass == "destructive"
         ApprovalDialog(
             icon = when {
@@ -61,10 +63,19 @@ internal fun ActionApproval(
                 else -> Icons.Outlined.Shield
             },
             title = stringResource(if (export) R.string.approval_export else R.string.approval_action),
-            description = if (export) stringResource(R.string.approval_export_detail) else request.reason,
-            detail = if (export) stringResource(R.string.approval_record, inspectionId.orEmpty()) else request.commandId,
+            description = when {
+                export -> stringResource(R.string.approval_export_detail)
+                phoneWarning != null -> stringResource(phoneWarning)
+                else -> request.reason
+            },
+            detail = when {
+                export -> stringResource(R.string.approval_record, inspectionId.orEmpty())
+                phoneWarning != null && phonePlan != null -> phonePlan
+                else -> request.commandId
+            },
             confirm = stringResource(if (export) R.string.approval_export_button else R.string.approval_allow),
-            risk = request.sideEffectClass?.takeUnless { export && it == "write" },
+            risk = if (phoneWarning != null) stringResource(R.string.control_title)
+                else request.sideEffectClass?.takeUnless { export && it == "write" },
             permissions = request.missingPermissions,
             destructive = destructive,
             onDecision = onDecision,
@@ -141,4 +152,11 @@ private fun ApprovalDialog(
             }
         },
     )
+}
+
+private fun phoneWarning(id: String?) = when (id) {
+    "phone.open" -> R.string.control_open_warning
+    "phone.volume" -> R.string.control_volume_warning
+    "phone.brightness" -> R.string.control_light_warning
+    else -> null
 }

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="com.morainet.mcos.android.demo.screen.ScreenFixtureActivity"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar.Fullscreen"
+            android:excludeFromRecents="true" android:exported="true" />
+    </application>
+</manifest>

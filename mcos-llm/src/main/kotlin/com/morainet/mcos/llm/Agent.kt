@@ -11,6 +11,7 @@ import com.morainet.mcos.runtime.core.executor.Command
 import com.morainet.mcos.runtime.core.ir.ExecutionIr
 import com.morainet.mcos.runtime.core.ir.IrInvoke
 import com.morainet.mcos.runtime.core.ir.IrSequence
+import com.morainet.mcos.runtime.core.parse.DslParser
 import com.morainet.mcos.runtime.core.registry.CommandRegistry
 import com.morainet.mcos.runtime.core.registry.ResolveResult
 import com.morainet.mcos.sdk.CommandResult
@@ -543,13 +544,9 @@ class McosAgent(
         return ExecutionIr.Workflow(body)
     }
 
-    private fun irToJsonElement(ir: ExecutionIr): JsonObject = when (ir) {
-        is ExecutionIr.Invoke ->
-            Json.encodeToJsonElement(IrInvoke.serializer(), ir.invoke).jsonObject
-        is ExecutionIr.Sequence ->
-            Json.encodeToJsonElement(IrSequence.serializer(), ir.sequence).jsonObject
-        is ExecutionIr.Workflow -> ir.body.jsonObject
-    }
+    // Use the protocol encoder: default Json drops the required "type" discriminator.
+    private fun irToJsonElement(ir: ExecutionIr): JsonObject =
+        Json.parseToJsonElement(DslParser.toJson(ir)).jsonObject
 
     private fun publish(type: String, payload: JsonObject) {
         eventBus?.publishEvent(

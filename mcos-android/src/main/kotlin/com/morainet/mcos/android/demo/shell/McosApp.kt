@@ -1,6 +1,7 @@
 package com.morainet.mcos.android.demo.shell
 
 import android.Manifest
+import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,6 +51,7 @@ import com.morainet.mcos.android.demo.McosTheme
 import com.morainet.mcos.android.demo.McosWarningColor
 import com.morainet.mcos.android.demo.R
 import com.morainet.mcos.android.demo.chat.AgentPage
+import com.morainet.mcos.android.demo.chat.AssistantSheet
 import com.morainet.mcos.android.demo.chat.ChatImageGallery
 import com.morainet.mcos.android.demo.chat.ChatImageStore
 import com.morainet.mcos.android.demo.chat.TaskLibraryPage
@@ -62,6 +64,9 @@ import com.morainet.mcos.android.demo.marketplace.MarketplaceViewModel
 import com.morainet.mcos.android.demo.marketplace.RecipeWizardDialog
 import com.morainet.mcos.android.demo.marketplace.UpdateConsentDialog
 import com.morainet.mcos.android.demo.mcp.McpPage
+import com.morainet.mcos.android.demo.screen.ScreenReview
+import com.morainet.mcos.android.demo.screen.CalendarTask
+import com.morainet.mcos.android.demo.screen.CalendarTaskPanel
 import com.morainet.mcos.android.demo.settings.SettingsPage
 import com.morainet.mcos.android.demo.skills.SkillsPage
 import com.morainet.mcos.android.demo.tools.DslInputCard
@@ -82,6 +87,8 @@ import com.morainet.mcos.marketplace.PackageMetadata
 internal fun MCOSApp(
     deps: AppDeps,
     darkTheme: Boolean,
+    assist: Boolean,
+    closeAssist: () -> Unit,
     onGalleryVisibilityChanged: (Boolean) -> Unit,
     onChangeDarkTheme: (Boolean) -> Unit,
 ) {
@@ -91,6 +98,13 @@ internal fun MCOSApp(
     // Bind the process runtime to this Activity's view model.
     val interruptedMessage = stringResource(R.string.task_interrupted)
     val feedback = ReplyFeedback(
+        calendarQuota = stringResource(R.string.calendar_quota),
+        calendarError = stringResource(R.string.calendar_error),
+        calendarMissing = stringResource(R.string.calendar_missing),
+        phoneDone = stringResource(R.string.control_done),
+        openPhone = stringResource(R.string.control_plan_open),
+        setMedia = stringResource(R.string.control_plan_media),
+        setBrightness = stringResource(R.string.control_plan_light),
         stopped = stringResource(R.string.reply_stopped),
         streamInterrupted = stringResource(R.string.reply_streaminterrupted),
         unreachable = stringResource(R.string.reply_unreachable),
@@ -115,6 +129,8 @@ internal fun MCOSApp(
     }
 
     // Pure view-local visibility toggles.
+    var capture by rememberSaveable { mutableStateOf(false) }
+    var previousScreen by rememberSaveable { mutableStateOf(false) }
     var showCommands by remember { mutableStateOf(false) }
     var showMarketplace by remember { mutableStateOf(false) }
     var showDeveloperTools by rememberSaveable { mutableStateOf(false) }
@@ -211,6 +227,7 @@ internal fun MCOSApp(
                             onOpenMenu = openDrawer,
                             onConnectModel = { page = ShellPage.MODEL_SETUP },
                             onRunSample = runSample,
+                            onScreen = { previousScreen = false; capture = true },
                         )
                     }
                     return@WorkspacePages
@@ -338,13 +355,51 @@ internal fun MCOSApp(
             }
         }
 
+        if (assist && ui.pendingConfirmation == null && ui.pendingAgentPlan == null) {
+            AssistantSheet(canSwitch, closeAssist, onScreen = {
+                closeAssist()
+                previousScreen = true
+                capture = true
+            }) { request ->
+                if (canSwitch) {
+                    closeAssist()
+                    closeGallery()
+                    page = ShellPage.AGENT
+                    vm.newTask()
+                    vm.onNlTextChange(request)
+                    if (ui.selectedVendor.usable) vm.agentTurn() else page = ShellPage.MODEL_SETUP
+                }
+            }
+        }
+        val calendar: CalendarTask = viewModel()
+        val proposal by vm.calendarProposal.collectAsState()
+        LaunchedEffect(proposal) { proposal?.let { calendar.begin(context, it) } }
+        CalendarTaskPanel(calendar, vm::calendarProvider, vm::recordCalendarRevision, vm::finishCalendar)
+        ScreenReview(
+            capture, { capture = false }, canSwitch, previousScreen, ui.selectedVendor.usable,
+            schedule = { bitmap, prompt ->
+                closeAssist()
+                closeGallery()
+                page = ShellPage.AGENT
+                vm.screenSchedule(bitmap, prompt)
+            },
+        ) { bitmap, prompt ->
+            closeAssist()
+            closeGallery()
+            page = ShellPage.AGENT
+            vm.newTask()
+            vm.onNlTextChange(prompt)
+            vm.prepareChatImages(vm.uiState.value.activeTaskId, listOf(bitmap)) {
+                imageStore.save(it.copy(Bitmap.Config.ARGB_8888, false))
+            }
+        }
         ui.pendingConfirmation?.let { confirmation ->
-            ActionApproval(confirmation, ui.inspectionRecordId) { approved ->
+            ActionApproval(confirmation, ui.inspectionRecordId, ui.phonePlan) { approved ->
                 if (vm.uiState.value.pendingConfirmation === confirmation) vm.respondConfirmation(approved)
             }
         }
         ui.pendingAgentPlan?.let { preview ->
-            PlanApproval(preview, vm::resumeAgentTurn)
+            PlanApproval(preview, vm.pendingPhoneId, vm::resumeAgentTurn)
         }
 
         // ── Marketplace install confirmation ─────────────────────────────

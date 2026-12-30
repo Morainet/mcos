@@ -218,6 +218,22 @@ open class OpenAiLlmProvider(
         return stream(messages, tools, onTextDelta)
     }
 
+    /** Only explicitly selected tools are exposed for this turn. Ordinary image chat stays tool-free. */
+    suspend fun streamImageToolCall(
+        messages: List<ChatMessage>,
+        tools: List<ToolDescriptor>,
+        jpeg: ByteArray,
+    ): ToolCallResponse {
+        require(messages.last().role == "user" && tools.isNotEmpty() && jpeg.isNotEmpty())
+        val urls = withContext(Dispatchers.Default) {
+            listOf("data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg))
+        }
+        if (transport !is StreamingLlmHttpTransport) {
+            return ToolCallResponse.Err("UNSUPPORTED_TRANSPORT", "Streaming transport required", false)
+        }
+        return stream(messages, tools, {}, imageUrls = urls)
+    }
+
     private suspend fun stream(
         messages: List<ChatMessage>,
         tools: List<ToolDescriptor>,
@@ -228,7 +244,7 @@ open class OpenAiLlmProvider(
         val body = if (tools.isEmpty()) {
             buildRequestBody(messages, imageUrls = imageUrls, streaming = true)
         } else {
-            buildToolCallRequestBody(messages, tools, streaming = true)
+            buildToolCallRequestBody(messages, tools, streaming = true, imageUrls = imageUrls)
         }
         val pending = OpenAiStream(onStreamActivity)
         var nonStreaming: HttpTransportResponse? = null
@@ -288,34 +304,37 @@ open class OpenAiLlmProvider(
                     put("type", JsonPrimitive("json_object"))
                 })
             }
-            put("messages", buildJsonArray {
-                messages.forEachIndexed { index, msg ->
-                    add(buildJsonObject {
-                        put("role", JsonPrimitive(msg.role))
-                        val content = if (imageUrls.isNotEmpty() && index == messages.lastIndex) {
-                            buildJsonArray {
-                                add(buildJsonObject {
-                                    put("type", "text")
-                                    put("text", msg.content)
-                                })
-                                imageUrls.forEach { url ->
-                                    add(buildJsonObject {
-                                        put("type", "image_url")
-                                        put("image_url", buildJsonObject { put("url", url) })
-                                    })
-                                }
-                            }
-                        } else JsonPrimitive(msg.content)
-                        put("content", content)
-                    })
-                }
-            })
+            put("messages", messagesJson(messages, imageUrls))
         }.toString()
+
+    private fun messagesJson(messages: List<ChatMessage>, imageUrls: List<String>) = buildJsonArray {
+        messages.forEachIndexed { index, msg ->
+            add(buildJsonObject {
+                put("role", JsonPrimitive(msg.role))
+                val content = if (imageUrls.isNotEmpty() && index == messages.lastIndex) {
+                    buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", msg.content)
+                        })
+                        imageUrls.forEach { url ->
+                            add(buildJsonObject {
+                                put("type", "image_url")
+                                put("image_url", buildJsonObject { put("url", url) })
+                            })
+                        }
+                    }
+                } else JsonPrimitive(msg.content)
+                put("content", content)
+            })
+        }
+    }
 
     private fun buildToolCallRequestBody(
         messages: List<ChatMessage>,
         tools: List<ToolDescriptor>,
         streaming: Boolean = false,
+        imageUrls: List<String> = emptyList(),
     ): String =
         buildJsonObject {
             if (streaming) put("stream", true)
@@ -323,14 +342,7 @@ open class OpenAiLlmProvider(
             put("max_tokens", JsonPrimitive(config.maxTokens))
             put("temperature", JsonPrimitive(config.temperature))
             put("tool_choice", JsonPrimitive("auto"))
-            put("messages", buildJsonArray {
-                messages.forEach { msg ->
-                    add(buildJsonObject {
-                        put("role", JsonPrimitive(msg.role))
-                        put("content", JsonPrimitive(msg.content))
-                    })
-                }
-            })
+            put("messages", messagesJson(messages, imageUrls))
             put("tools", buildJsonArray {
                 tools.forEach { tool ->
                     add(buildJsonObject {

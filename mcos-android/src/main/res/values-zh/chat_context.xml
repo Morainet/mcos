@@ -32,4 +32,14 @@
     <string name="doc_tasks_action">整理待办</string>
     <string name="doc_points">提取这份文件的核心要点，并注明依据。</string>
     <string name="doc_tasks">列出文件里的待办事项、负责人和截止时间，未提及的内容标为未说明。</string>
+    <string name="camera_title">拍照</string>
+    <string name="camera_gallery">相册</string>
+    <string name="camera_files">文件</string>
+    <string name="camera_error">无法获取照片，请重试或从相册选择图片。</string>
+    <string name="photo_identify">识别图片</string>
+    <string name="photo_extract">提取文字</string>
+    <string name="photo_translate">翻译图片</string>
+    <string name="photo_identify_prompt">请识别图中的主要内容，并说明关键细节。</string>
+    <string name="photo_extract_prompt">请按阅读顺序提取图片中的文字，保留段落和表格，无法辨认的地方标为[不清晰]。</string>
+    <string name="photo_translate_prompt">请把图片中的文字翻译成中文，按原有顺序列出原文和译文。</string>
 </resources>

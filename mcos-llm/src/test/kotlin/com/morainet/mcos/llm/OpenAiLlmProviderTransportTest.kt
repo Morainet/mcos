@@ -27,6 +27,36 @@ class OpenAiLlmProviderTransportTest {
     // ---- Provider <-> transport contract --------------------------------
 
     @Test
+    fun `image tool turn scopes function and image to the intended request`() = runBlocking {
+        var request = ""
+        val transport = object : StreamingLlmHttpTransport {
+            override suspend fun postJson(
+                url: String, apiKey: String, body: String, connectTimeoutMs: Long, requestTimeoutMs: Long,
+            ): HttpTransportResponse = error("expected streaming")
+            override fun postEvents(
+                url: String, apiKey: String, body: String, connectTimeoutMs: Long, requestTimeoutMs: Long,
+            ): Flow<LlmStreamFrame> {
+                request = body
+                return flowOf(
+                    LlmStreamFrame.Data("""{"choices":[{"delta":{"content":"Please clarify"},"finish_reason":"stop"}]}"""),
+                    LlmStreamFrame.Data("[DONE]"),
+                )
+            }
+        }
+        OpenAiLlmProvider(config, transport).streamImageToolCall(
+            listOf(ChatMessage("system", "rules"), ChatMessage("user", "schedule it")),
+            listOf(ToolDescriptor("calendar.create", "event", JsonObject(emptyMap()))),
+            byteArrayOf(1, 2, 3),
+        )
+        val json = Json.parseToJsonElement(request).jsonObject
+        val messages = json.getValue("messages").jsonArray
+        assertEquals("rules", messages.first().jsonObject.getValue("content").jsonPrimitive.content)
+        assertTrue(messages.last().toString().contains("data:image/jpeg;base64,AQID"))
+        val fn = json.getValue("tools").jsonArray.single().jsonObject.getValue("function").jsonObject
+        assertEquals("calendar.create", fn.getValue("name").jsonPrimitive.content)
+    }
+
+    @Test
     fun `distinct ids let OpenAI-compatible vendors coexist in one registry`() {
         val registry = LlmProviderRegistry()
         val openai = OpenAiLlmProvider(config, StubTransport(emptyList()), id = "openai")

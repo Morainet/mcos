@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.morainet.mcos.android.demo.McosSpace
 import com.morainet.mcos.android.demo.R
+import com.morainet.mcos.android.demo.control.PhoneCommand
 import com.morainet.mcos.android.demo.shell.AgentProgress
 import com.morainet.mcos.android.demo.shell.ChatMessage
 import com.morainet.mcos.android.demo.shell.ChatRole
@@ -81,6 +82,7 @@ internal fun AgentPage(
     onOpenSearch: () -> Unit,
     onConnectModel: () -> Unit,
     onRunSample: () -> Unit,
+    onScreen: () -> Unit,
 ) {
     val window = LocalWindowInfo.current
     val focused = window.isWindowFocused
@@ -121,8 +123,12 @@ internal fun AgentPage(
         imagePickerTaskId = null
         if (taskId != null) vm.prepareChatImages(taskId, uris, imageStore::import)
     }
+    val takePhoto = rememberCameraCapture { taskId, uri ->
+        vm.prepareChatImages(taskId, listOf(uri), imageStore::import)?.also { web = false }
+    }
     val focus = LocalFocusManager.current
     val editor = remember { FocusRequester() }
+    var editorAttached by remember { mutableStateOf(false) }
     val question = editing
     val cancelEdit = {
         focus.clearFocus()
@@ -153,11 +159,30 @@ internal fun AgentPage(
         focus.clearFocus()
         onOpenImages(ids, index)
     }
+    var showControls by remember(ui.activeTaskId) { mutableStateOf(false) }
+    var pendingControl by remember(ui.activeTaskId, ui.nlText) { mutableStateOf<PhoneCommand?>(null) }
+    if (showControls) {
+        PhoneControlMenu({ showControls = false }) { example ->
+            showControls = false
+            web = false
+            vm.onNlTextChange(example)
+        }
+    }
+    pendingControl?.let { command ->
+        PhoneConfirmation(command, ui.nlText, { pendingControl = null }) {
+            pendingControl = null
+            vm.confirmPhoneCommand(context, ui.activeTaskId, ui.nlText, command)
+        }
+    }
     val submit: () -> Unit = {
         if (canRun) {
             focus.clearFocus()
             val note = if (ui.document == null && ui.draftImageIds.isEmpty()) memoryCommand(ui.nlText) else null
+            val control = if (!web && ui.document == null && ui.draftImageIds.isEmpty()) {
+                PhoneCommand.parse(ui.nlText)
+            } else null
             when {
+                control == PhoneCommand.InvalidLevel || (control != null && !ui.selectedVendor.usable) -> pendingControl = control
                 note != null -> pendingNote = note
                 ui.selectedVendor.usable -> {
                     vm.agentTurn(documentQuestion, web, context.getString(R.string.web_empty), context.getString(R.string.web_error))
@@ -210,11 +235,13 @@ internal fun AgentPage(
                     if (maxHeight >= 144.dp) {
                         AgentWelcome(
                             availableHeight = maxHeight,
-                            showPrompts = !keyboardVisible && ui.nlText.isEmpty() &&
+                            showPrompts = editorAttached && !keyboardVisible && ui.nlText.isEmpty() &&
                                 ui.draftImageIds.isEmpty() && ui.document == null && canStart,
                             onPrompt = {
-                                vm.onNlTextChange(it)
-                                editor.requestFocus()
+                                if (editorAttached) {
+                                    vm.onNlTextChange(it)
+                                    editor.requestFocus()
+                                }
                             },
                         )
                     }
@@ -267,6 +294,7 @@ internal fun AgentPage(
                     )
                 } else TaskComposer(
                     taskId = ui.activeTaskId,
+                    onEditorAttached = { editorAttached = it },
                     text = ui.nlText,
                     enabled = ui.tasksReady,
                     canRun = canRun,
@@ -277,7 +305,7 @@ internal fun AgentPage(
                         if (web) WebChip(ui.tavily, ui.nlText.trim().length, { webSettings = true }, { web = false })
                         ui.document?.let {
                             DocumentChip(it, canSwitch, vm::removeDocument,
-                                suggest = if (canStart && ui.nlText.isBlank()) vm::onNlTextChange else null)
+                                suggest = if (editorAttached && canStart && ui.nlText.isBlank()) vm::onNlTextChange else null)
                         }
                         if (ui.preparingDocument) {
                             Text(stringResource(R.string.doc_progress), Modifier.padding(McosSpace.md))
@@ -290,6 +318,11 @@ internal fun AgentPage(
                             onRemove = vm::removeChatImage,
                             onOpen = { openImagePreview(ui.draftImageIds, it) },
                         )
+                        if (!compact && editorAttached && canStart && ui.nlText.isEmpty() &&
+                            (ui.document != null || ui.draftImageIds.isNotEmpty())
+                        ) {
+                            AttachmentSuggestions(ui.document != null, vm::onNlTextChange)
+                        }
                         val status = if (ui.preparingImage) stringResource(R.string.chat_preparing) else ui.imageError
                         if (status != null) {
                             Text(
@@ -338,6 +371,19 @@ internal fun AgentPage(
                             ))
                         },
                         onDismiss = { quickTasksOpen = false },
+                        canControl = canStart && ui.draftImageIds.isEmpty() && ui.nlText.isBlank(),
+                        onControl = {
+                            quickTasksOpen = false
+                            showControls = true
+                        },
+                        onScreen = {
+                            quickTasksOpen = false
+                            onScreen()
+                        },
+                        onCamera = {
+                            quickTasksOpen = false
+                            takePhoto(ui.activeTaskId)
+                        },
                         onAttachImage = {
                             quickTasksOpen = false
                             web = false

@@ -25,6 +25,11 @@ internal class ChatImageStore(context: Context) {
 
     suspend fun import(uri: Uri): String = withContext(Dispatchers.IO) {
         val bitmap = if (Build.VERSION.SDK_INT >= 28) decode(uri) else decodeLegacy(uri)
+        save(bitmap)
+    }
+
+    /** Takes ownership of the bitmap. */
+    suspend fun save(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
         val bytes = try {
             val output = ByteArrayOutputStream()
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, output) || output.size() !in 1..MAX_IMAGE_BYTES) {

@@ -1,5 +1,6 @@
 package com.morainet.mcos.android.demo
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,6 +25,18 @@ import com.morainet.mcos.android.demo.shell.MCOSApp
  */
 class MainActivity : ComponentActivity() {
 
+    private var assist by mutableStateOf(false)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == Intent.ACTION_ASSIST) assist = true
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("assistant", assist)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         // Match the system splash until its exit restores the workspace bar colors.
@@ -32,6 +45,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Never treat any extras from an external caller as a user command.
+        assist = savedInstanceState?.getBoolean("assistant") ?: (intent.action == Intent.ACTION_ASSIST)
         val preferences = getPreferences(MODE_PRIVATE)
         var darkTheme by mutableStateOf(preferences.getBoolean(DARK_THEME_KEY, false))
         if (darkTheme) window.setBackgroundDrawableResource(R.color.mcos_window_bg_dark)
@@ -48,6 +63,8 @@ class MainActivity : ComponentActivity() {
             MCOSApp(
                 (application as McosApplication).deps,
                 darkTheme = darkTheme,
+                assist = assist,
+                closeAssist = { assist = false },
                 onGalleryVisibilityChanged = { visible ->
                     galleryVisible = visible
                     updateSystemBars()

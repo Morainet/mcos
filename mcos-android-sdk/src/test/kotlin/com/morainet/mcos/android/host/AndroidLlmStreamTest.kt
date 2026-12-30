@@ -33,12 +33,14 @@ class AndroidLlmStreamTest {
             }
         }
         try {
+            val stages = mutableListOf<String>()
             val event = withTimeout(2_000) {
-                AndroidLlmHttpTransport().postEvents(
+                AndroidLlmHttpTransport { stages += it.substringBefore(' ') }.postEvents(
                     "http://127.0.0.1:${server.localPort}/completions", "test", "{}",
                     connectTimeoutMs = 2_000, requestTimeoutMs = 5_000,
                 ).first()
             }
+            assertEquals(listOf("sent", "headers", "first-event"), stages)
             assertEquals(LlmStreamFrame.Data("first\nsecond"), event)
         } finally {
             releaseServer.countDown()

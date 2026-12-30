@@ -22,6 +22,8 @@ import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -39,7 +41,9 @@ import okio.BufferedSource
  * - [java.net.ConnectException] / [IOException] propagate so the provider's
  *   existing catch clauses map them to `LLM_CONNECT_ERROR` / `LLM_NETWORK_ERROR`.
  */
-class AndroidLlmHttpTransport : StreamingLlmHttpTransport {
+class AndroidLlmHttpTransport(
+    private val onStreamTiming: ((String) -> Unit)? = null,
+) : StreamingLlmHttpTransport {
 
     override fun postEvents(
         url: String,
@@ -49,7 +53,16 @@ class AndroidLlmHttpTransport : StreamingLlmHttpTransport {
         requestTimeoutMs: Long,
     ): Flow<LlmStreamFrame> = flow {
         coroutineScope {
+            val start = System.nanoTime()
+            fun mark(stage: String) {
+                onStreamTiming?.invoke("$stage ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)}ms")
+            }
             val client = streamClient.newBuilder()
+                .apply {
+                    if (onStreamTiming != null) eventListener(object : EventListener() {
+                        override fun requestBodyEnd(call: Call, byteCount: Long) = mark("sent")
+                    })
+                }
                 .connectTimeout(connectTimeoutMs, TimeUnit.MILLISECONDS)
                 .callTimeout(requestTimeoutMs, TimeUnit.MILLISECONDS)
                 .readTimeout(requestTimeoutMs, TimeUnit.MILLISECONDS)
@@ -69,11 +82,19 @@ class AndroidLlmHttpTransport : StreamingLlmHttpTransport {
             }
             try {
                 call.execute().use { response ->
+                    mark("headers HTTP ${response.code}")
                     val responseBody = response.body
                     if (response.isSuccessful && responseBody != null &&
                         responseBody.contentType()?.let { "${it.type}/${it.subtype}" } == "text/event-stream"
                     ) {
-                        readEvents(responseBody.source()) { emit(LlmStreamFrame.Data(it)) }
+                        var first = true
+                        readEvents(responseBody.source()) {
+                            if (first) {
+                                mark("first-event")
+                                first = false
+                            }
+                            emit(LlmStreamFrame.Data(it))
+                        }
                     } else {
                         emit(LlmStreamFrame.Response(HttpTransportResponse(response.code, responseBody?.string().orEmpty())))
                     }

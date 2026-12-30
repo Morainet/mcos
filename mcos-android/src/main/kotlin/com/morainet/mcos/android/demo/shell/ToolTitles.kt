@@ -3,6 +3,11 @@ package com.morainet.mcos.android.demo.shell
 import com.morainet.mcos.android.demo.R
 
 internal fun ToolCall.titleResource(): Int = when (commandId) {
+    "calendar.create" -> R.string.calendar_tool
+    "calendar.reminder" -> R.string.calendar_reminder
+    "phone.open" -> R.string.control_open
+    "phone.volume" -> R.string.tool_volume
+    "phone.brightness" -> R.string.tool_brightness
     "record.latest_completed" -> R.string.tools_find_record
     "record.export" -> R.string.tools_export
     "adb.inspect_mcos" -> R.string.tools_inspect

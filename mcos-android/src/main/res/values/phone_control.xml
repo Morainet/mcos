@@ -1,0 +1,29 @@
+<resources>
+    <string name="control_title">Phone control</string>
+    <string name="control_hint">Choose a Chinese command, send it, then confirm to run.</string>
+    <string name="control_system">System controls</string>
+    <string name="control_failed">Could not complete or verify the action. Check permissions and device state.</string>
+    <string name="control_bounds">Media volume must be 0–100 percent and brightness 5–100 percent.</string>
+    <string name="control_light_done">Manual brightness is now %1$d%%.</string>
+    <string name="control_sound_done">Current media volume is %1$d/%2$d, about %3$d%%.</string>
+    <string name="control_missing">No unique match. Use the full app name from your home screen.</string>
+    <string name="control_launched">Asked Android to open %1$s.</string>
+    <string name="control_confirm">Confirm phone action</string>
+    <string name="control_run">Run</string>
+    <string name="control_light_warning">Turns off adaptive brightness and changes the system level. Requires permission to modify settings.</string>
+    <string name="control_volume_warning">Only media volume changes. Android rounds to the nearest volume step.</string>
+    <string name="control_open_warning">Opens the app or settings screen without further actions.</string>
+    <string name="assistant_title">Default digital assistant</string>
+    <string name="assistant_setup">Choose MCOS to use the system assistant shortcut</string>
+    <string name="assistant_enabled">MCOS is the default assistant</string>
+    <string name="assistant_name">MCOS Assistant</string>
+    <string name="assistant_hint">Ask in a new chat. Phone actions require approval.</string>
+    <string name="control_open">Open app or settings</string>
+    <string name="assistant_calc">Please launch Calculator</string>
+    <string name="assistant_status">Check battery and media volume</string>
+    <string name="assistant_bt">Take me to Bluetooth settings</string>
+    <string name="control_plan_open">Open %1$s</string>
+    <string name="control_plan_media">Set media volume to %1$d%%</string>
+    <string name="control_plan_light">Disable adaptive brightness and set brightness to %1$d%%</string>
+    <string name="control_done">Sent to Android · %1$s</string>
+</resources>

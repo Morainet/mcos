@@ -12,6 +12,7 @@ android {
 
     defaultConfig {
         applicationId = "com.morainet.mcos.android"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -73,6 +74,7 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
     implementation(libs.miuix)
+    implementation("com.alphacephei:vosk-android:0.3.75")
     implementation(libs.commonmark.core)
     implementation(libs.commonmark.tables)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
@@ -85,6 +87,8 @@ dependencies {
 
     // Unit tests (McosViewModel — plain JVM, no Robolectric needed)
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     // Test fixtures compose custom built-ins lists for CompositionRoot.create
     // (TestMarketplace / MarketplaceViewModelTest); the demo's own default

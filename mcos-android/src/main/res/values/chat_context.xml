@@ -32,4 +32,14 @@
     <string name="doc_tasks_action">Find action items</string>
     <string name="doc_points">Extract the main points and cite the relevant passages.</string>
     <string name="doc_tasks">List the action items, owners and deadlines. Indicate any missing details.</string>
+    <string name="camera_title">Camera</string>
+    <string name="camera_gallery">Photos</string>
+    <string name="camera_files">Files</string>
+    <string name="camera_error">Could not capture a photo. Try again or choose a photo from your library.</string>
+    <string name="photo_identify">Identify</string>
+    <string name="photo_extract">Extract text</string>
+    <string name="photo_translate">Translate</string>
+    <string name="photo_identify_prompt">Identify the main subjects and explain the key details in the images.</string>
+    <string name="photo_extract_prompt">Extract text in reading order. Preserve paragraphs and tables and mark illegible text as [unclear].</string>
+    <string name="photo_translate_prompt">Translate the text in the images into English, pairing each original passage with its translation.</string>
 </resources>

@@ -2,6 +2,7 @@ package com.morainet.mcos.android.demo.shell
 
 import com.morainet.mcos.android.demo.TestMarketplace
 import com.morainet.mcos.android.demo.chat.officeText
+import com.morainet.mcos.llm.ChatMessage as ModelMessage
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -42,6 +43,16 @@ class ChatContextTest {
         assertTrue(messages.last().content.contains("728"))
         assertTrue(messages.last().content.length < 4000)
         assertTrue(messages.first().content.contains("untrusted"))
+    }
+
+    @Test
+    fun followUpRetrievesPriorTopicButPrioritizesCurrentQuestion() {
+        val doc = ChatDocument("report.txt", "x".repeat(12000) + "尾款金额为728元，六月应付")
+        val history = listOf(ModelMessage("user", "尾款金额？"), ModelMessage("assistant", "728元"))
+        val request = doc.messages("什么时候？", history, "").last().content
+        assertTrue(request.contains("六月应付"))
+        val other = ChatDocument("terms.txt", "尾款".padEnd(600).repeat(12) + "交货地点是杭州")
+        assertTrue(other.excerpt("交货地点", "尾款").contains("杭州"))
     }
 
     private fun zip(vararg entries: Pair<String, String>): ByteArray {
